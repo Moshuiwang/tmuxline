@@ -26,6 +26,8 @@
 #     AGY 的 `3p`(Claude&GPT)与 `Ar`(Argon)常显;`Gm`(普通 Gemini Flash/Pro)在已用 ≥ AGY_GM_SHOW%(默认 5%)或前两者缺失时才显。
 #   5h 平时隐藏:按最近 RATE_WIN 秒的燃速外推到重置时刻,预测 ≥ H5_SHOW_PRED 或已用 ≥ H5_SHOW_USED 才出现;
 #     出现后预测回落到 H5_KEEP_PRED 以下且 H5_KEEP_SECS 秒内未再触发才隐藏(防闪:一出现整行会左移)。
+#     5h 只显示 `5h 已用% 距重置`,不显示 `→ 预测%`(2026-12-04 起,省横向空间)。
+#     Fable 同样不显示 `→ 预测%`(2026-12-04 起),只剩 7d 带预测。
 #   配色:Claude(深橙底)、Codex(深蓝底)、AGY(深紫底)各自使用低饱和度深色背景,文字使用高对比浅色;
 #     用量/预测阈值仍保留深色层次,数字逻辑不变。
 #
@@ -171,9 +173,9 @@ week_pred() { # $1=已用% $2=重置 epoch $3=24h燃速(%/周,或 -) $4=上周�
 }
 
 out=""
-wseg() { # $1=标签 $2=已用% $3=重置 $4=1 附带重置时刻 $5=24h燃速 $6=上周终值
+wseg() { # $1=标签 $2=已用% $3=重置 $4=1 附带重置时刻 $5=24h燃速 $6=上周终值 $7=nopred 不显示预测
   pct_col "$2"; out+="#[fg=${col},bg=${C_BG}] $1 $2%"
-  week_pred "$2" "$3" "${5:--}" "${6:--}"
+  pred=""; [ "$7" = nopred ] || week_pred "$2" "$3" "${5:--}" "${6:--}"
   if [ -n "$pred" ]; then pred_col "$pred"; out+="#[fg=${col}] → ${pred}%"; fi
   if [ "$4" = 1 ]; then fmt_reset "$3"; out+="#[fg=${C_DIM}] ${reset_txt}"; fi
   out+=" "
@@ -218,8 +220,7 @@ h5_state_for() { # $1=状态文件 $2=5h已用% $3=5h重置 → h5show;状态文
 if [ "$h5p" != - ] && [ "$h5r" != - ]; then
   h5_pred_for "$HIST" "$h5r"; h5_state_for "$STATE" "$h5p" "$h5r"
   if [ "$h5show" = 1 ]; then
-    pct_col "$h5p"; out+="#[fg=${col},bg=${C_BG}] 5h ${h5p}%"
-    if [ -n "$h5pred" ]; then pred_col "$h5pred"; out+="#[fg=${col}] → ${h5pred}%"; fi
+    pct_col "$h5p"; out+="#[fg=${col},bg=${C_BG}] 5h ${h5p}%"   # 2026-12-04 起不显示 5h `→ 预测%`(省横向空间),预测只用于决定显隐
     fmt_left $((h5r - now)); out+="#[fg=${C_DIM}] ${left} "
   fi
 fi
@@ -231,11 +232,11 @@ same=0
 if [ "$d7ok" = 1 ] && [ "$fbok" = 1 ]; then diff=$((d7r - fbr)); [ "${diff#-}" -le "$SAME_RESET" ] && same=1; fi
 if [ "$same" = 1 ]; then
   wseg 7d "$d7p" "$d7r" 0 "$d7k" "$d7l"
-  wseg Fable "$fbp" "$fbr" 0 "$fbk" "$fbl"
+  wseg Fable "$fbp" "$fbr" 0 "$fbk" "$fbl" nopred
   fmt_reset "$d7r"; out+="#[fg=${C_DIM},bg=${C_BG}] ${reset_txt} "
 else
   [ "$d7ok" = 1 ] && wseg 7d "$d7p" "$d7r" 1 "$d7k" "$d7l"
-  [ "$fbok" = 1 ] && wseg Fable "$fbp" "$fbr" 1 "$fbk" "$fbl"
+  [ "$fbok" = 1 ] && wseg Fable "$fbp" "$fbr" 1 "$fbk" "$fbl" nopred
 fi
 
 render_codex() { # 进入时 out 为空,只往里写 Codex 段

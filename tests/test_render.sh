@@ -10,19 +10,19 @@ NOW=$((R-WEEK+7200)); echo "$NOW 8 $((NOW+3600)) 4 $R 3 $R - - - -" > $D/tmux-cl
 chk "$(run claude)" "7d 4% Fable 3% 周四 07:00" "周初无数据不预测"
 # 2 周初 2 小时,有上周终值 90 / Fable 上周 40 → 4+90*rem/WEEK ≈ 4+88.9=93;3+40*0.9988≈43
 echo "$NOW 8 $((NOW+3600)) 4 $R 3 $R - 90 - 40" > $D/tmux-claude-usage-api.dat
-chk "$(run claude)" "7d 4% → 93% Fable 3% → 43% 周四 07:00" "周初用上周终值顶上"
+chk "$(run claude)" "7d 4% → 93% Fable 3% 周四 07:00" "周初用上周终值顶上"
 # 3 周初 2 小时,上周终值 90,但 24h 燃速 200%/周 → 4+197.6=202 更高 → 204
 echo "$NOW 8 $((NOW+3600)) 4 $R 3 $R 200 90 - 40" > $D/tmux-claude-usage-api.dat
-chk "$(run claude)" "7d 4% → 202% Fable 3% → 43% 周四 07:00" "周初冲刺按燃速报高"
+chk "$(run claude)" "7d 4% → 202% Fable 3% 周四 07:00" "周初冲刺按燃速报高"
 # 4 周中(过了 50%),已用 30 → 周平均 60;燃速 20%/周 → 30+10=40 更低 → 60(停一天不塌)
 NOW=$((R-WEEK/2)); echo "$NOW 8 $((NOW+3600)) 30 $R 3 $R 20 90 - -" > $D/tmux-claude-usage-api.dat
-chk "$(run claude)" "7d 30% → 60% Fable 3% → 6% 周四 07:00" "周中燃速低于周平均取周平均"
+chk "$(run claude)" "7d 30% → 60% Fable 3% 周四 07:00" "周中燃速低于周平均取周平均"
 # 5 周中,燃速 100%/周 → 30+50=80 高于 60 → 80
 echo "$NOW 8 $((NOW+3600)) 30 $R 3 $R 100 90 - -" > $D/tmux-claude-usage-api.dat
-chk "$(run claude)" "7d 30% → 80% Fable 3% → 6% 周四 07:00" "周中燃速高于周平均取燃速"
+chk "$(run claude)" "7d 30% → 80% Fable 3% 周四 07:00" "周中燃速高于周平均取燃速"
 # 6 旧七列文件仍可读
 echo "$NOW 8 $((NOW+3600)) 30 $R 3 $R" > $D/tmux-claude-usage-api.dat
-chk "$(run claude)" "7d 30% → 60% Fable 3% → 6% 周四 07:00" "旧七列文件兼容"
+chk "$(run claude)" "7d 30% → 60% Fable 3% 周四 07:00" "旧七列文件兼容"
 # 7 codex 七列:周初 2h,已用 2,上周 70 → 2+69=71;燃速 - ;5h 缺
 NOW=$((R-WEEK+7200)); echo "$NOW - - 2 $R - 70" > $C/tmux-codex-usage.dat
 chk "$(run codex)" "7d 2% → 71% 周四 07:00" "codex 周初上周终值"
@@ -31,12 +31,12 @@ echo "$NOW - - 2 $R" > $C/tmux-codex-usage.dat
 chk "$(run codex)" "7d 2% 周四 07:00" "codex 旧五列兼容"
 # 9 上限 999
 NOW=$((R-WEEK/2)); echo "$NOW 8 $((NOW+3600)) 30 $R 3 $R 5000 - - -" > $D/tmux-claude-usage-api.dat
-chk "$(run claude)" "7d 30% → 999% Fable 3% → 6% 周四 07:00" "上限 999"
+chk "$(run claude)" "7d 30% → 999% Fable 3% 周四 07:00" "上限 999"
 # 10 5h 历史里重置时刻抖 1 秒:半小时从 50 涨到 70,离重置 1h → 预测 70+20×2=110,应显示(以前抖动样本被丢,算不出、不显示)
 NOW=$((R-WEEK/2)); H5R=$((NOW+3600))
 echo "$NOW 70 $H5R 30 $R 3 $R - - - -" > $D/tmux-claude-usage-api.dat
 printf '%s 50 %s\n%s 70 %s\n' $((NOW-1800)) $((H5R-1)) $NOW $H5R > $D/tmux-claude-usage-5h.hist; rm -f $D/tmux-claude-usage-5h.state
-chk "$(run claude)" "5h 70% → 110% 1h0m 7d 30% → 60% Fable 3% → 6% 周四 07:00" "5h 抖动样本照算"
+chk "$(run claude)" "5h 70% 1h0m 7d 30% → 60% Fable 3% 周四 07:00" "5h 抖动样本照算"
 # 11 重置时刻抖 1 秒仍显示 07:00
 echo "$NOW - - 30 $((R-1)) - - - - - -" > $D/tmux-claude-usage-api.dat
 chk "$(run claude)" "7d 30% → 60% 周四 07:00" "重置时刻抖 1 秒仍显示整分"
