@@ -26,6 +26,7 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | `agy/hooks.json` | `~/.gemini/config/hooks.json` | Antigravity CLI (agy) hooks,调用下面的钩子脚本 |
 | `agy/tmux-agy-hook.sh` | `~/.gemini/` | 写分屏变量 `@agy_state`(三角形 `▲/△`),满足 agy stdout JSON 契约 |
 | `agy/tmux-agy-quota-refresh.py` | `~/.gemini/` | AGY 额度刷新:无头调 `agy -p /usage --output-format json`(零 token 消耗),解析 `3p` / `Ar` / `Gm` 周桶与 `5h` 桶,写缓存与 `*-7d.hist`,同算法算燃速 |
+| `agy/statusline-command.sh` | `~/.gemini/` | Antigravity CLI 自己的底部状态行(与 Claude 同款:模型 / 思考等级 / 上下文占比 / 批准模式 / 路径);在 `agy` 中执行 `/statusline ~/.gemini/statusline-command.sh` 启用 |
 | `tests/` | — | `tests/run.sh` 跑全部测试(bash 燃速函数 / 渲染器 / CPU 内存段 / codex & agy 侧 python),不碰真实数据 |
 
 运行期数据(`*.dat` / `*.hist` / `*.state` / `*.last` / `*.lock`)与每台机器自己的 `~/.claude/statusline-host`、`~/.claude/tmux-session-name` 留在原位,不入库。

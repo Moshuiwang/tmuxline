@@ -26,6 +26,7 @@ MAP=(
   "codex/hooks.json                     $HOME/.codex/hooks.json"
   "agy/tmux-agy-hook.sh                 $HOME/.gemini/tmux-agy-hook.sh"
   "agy/tmux-agy-quota-refresh.py        $HOME/.gemini/tmux-agy-quota-refresh.py"
+  "agy/statusline-command.sh            $HOME/.gemini/statusline-command.sh"
   "agy/hooks.json                       $HOME/.gemini/config/hooks.json"
   "tmux.conf                            $HOME/.tmux.conf"
 )
