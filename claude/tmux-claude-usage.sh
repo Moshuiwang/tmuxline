@@ -38,6 +38,9 @@
 #     测试钩子 TMUX_CLAUDE_AVAIL 直接给可用格数。
 #   紧凑排版(2026-12-10 起):`5h25% 7d21→87% F15% 周六18:00`——标签与数字之间、星期与时刻之间不留空格,
 #     有预测时已用值省掉 %(`7d21→87%`),各项之间只留一个空格,Fable 缩写为 `F`。Codex / AGY 同样排版。
+#   宽松排版(2026-12-10 晚起为默认):`7d 21% → 87%  F 15%  周六 18:00`(紧凑化之前的样子,但 Fable 始终写 F)。
+#     空间够就用宽松;放不下才依次退到:宽松但项间一格 → 紧凑 → 紧凑且去掉重置时刻 → 整段不显示。
+#     算不出空间时也用宽松。
 #
 # 参数:`codex` 只输出 Codex 段,`claude` 只输出 Claude 段,`agy` 只输出 AGY 段,
 #   `top` 输出第 1 行右侧(AGY + Codex),不带参数三段都输出(AGY → Codex → Claude)。
@@ -163,7 +166,7 @@ fmt_reset() { # $1=epoch → reset_txt="周四 07:00"(UTC;无夏令时,日序号
          *) printf -v label '%(%-m/%-d)T' "$r" ;;
        esac ;;
   esac
-  reset_txt="$label$hm"
+  reset_txt="$label$G$hm"
 }
 week_pred() { # $1=已用% $2=重置 epoch $3=24h燃速(%/周,或 -) $4=上周终值%(或 -) → pred(算不出为空)
   pred=""
@@ -183,16 +186,27 @@ week_pred() { # $1=已用% $2=重置 epoch $3=24h燃速(%/周,或 -) $4=上周�
 }
 
 out=""
-# 排版约定:每一项以一个空格开头、不带结尾空格;整块末尾由 end_block 补一个同底色空格。
-# NORESET=1 时(放不下,见 fit_avail)不显示重置时刻 / 距重置时长。
+# 排版约定:每一项以一个空格开头;宽松排版每项再带一个结尾空格(项间两格),紧凑排版不带、整块末尾由 end_block 补一个。
+# NORESET=1 时(放不下,见 fit_avail)不显示重置时刻 / 距重置时长。LOOSE=1 宽松排版,0 紧凑排版。
 NORESET=0
-wseg() { # $1=标签 $2=已用% $3=重置 $4=1 附带重置时刻 $5=24h燃速 $6=上周终值 $7=nopred 不显示预测
-  pct_col "$2"; out+="#[fg=${col},bg=${C_BG}] $1$2"
-  pred=""; [ "$7" = nopred ] || week_pred "$2" "$3" "${5:--}" "${6:--}"
-  if [ -n "$pred" ]; then pred_col "$pred"; out+="#[fg=${col}]→${pred}%"; else out+="%"; fi
-  if [ "$4" = 1 ] && [ "$NORESET" = 0 ]; then fmt_reset "$3"; out+="#[fg=${C_DIM}] ${reset_txt}"; fi
+set_layout() { # $1=排版档 → G=标签与数字间隔 ARW=箭头 PW=有预测时已用值后缀 TL=项尾
+  # 1 宽松(项间两格)/ 2 宽松但项间一格 / 0 紧凑。Fable 任何档都写作 F。
+  LOOSE=$1
+  case $LOOSE in
+    1) G=" "; ARW=" → "; PW="%"; TL=" " ;;
+    2) G=" "; ARW=" → "; PW="%"; TL=""  ;;
+    *) G="";  ARW="→";   PW="";  TL=""  ;;
+  esac
 }
-end_block() { [ -n "$out" ] && out+="#[bg=${C_BG}] "; }
+set_layout 1
+wseg() { # $1=标签 $2=已用% $3=重置 $4=1 附带重置时刻 $5=24h燃速 $6=上周终值 $7=nopred 不显示预测
+  pct_col "$2"; out+="#[fg=${col},bg=${C_BG}] $1$G$2"
+  pred=""; [ "$7" = nopred ] || week_pred "$2" "$3" "${5:--}" "${6:--}"
+  if [ -n "$pred" ]; then pred_col "$pred"; out+="${PW}#[fg=${col}]${ARW}${pred}%"; else out+="%"; fi
+  if [ "$4" = 1 ] && [ "$NORESET" = 0 ]; then fmt_reset "$3"; out+="#[fg=${C_DIM}] ${reset_txt}"; fi
+  out+="$TL"
+}
+end_block() { [ -n "$out" ] && [ -z "$TL" ] && out+="#[bg=${C_BG}] "; }
 
 # --- 5h:算燃速预测 + 显隐状态机(Claude 与 AGY 共用) ---
 h5_pred_for() { # $1=历史文件 $2=重置时刻 → h5pred(算不出为空)
@@ -235,7 +249,7 @@ use_palette claude
 if [ "$h5p" != - ] && [ "$h5r" != - ]; then
   h5_pred_for "$HIST" "$h5r"; h5_state_for "$STATE" "$h5p" "$h5r"
   if [ "$h5show" = 1 ]; then
-    pct_col "$h5p"; out+="#[fg=${col},bg=${C_BG}] 5h${h5p}%"   # 只显示已用%:2026-12-04 起去掉 `→ 预测%`,2026-12-10 起去掉距重置时长
+    pct_col "$h5p"; out+="#[fg=${col},bg=${C_BG}] 5h$G${h5p}%$TL"   # 只显示已用%:2026-12-04 起去掉 `→ 预测%`,2026-12-10 起去掉距重置时长
   fi
 fi
 
@@ -247,7 +261,7 @@ if [ "$d7ok" = 1 ] && [ "$fbok" = 1 ]; then diff=$((d7r - fbr)); [ "${diff#-}" -
 if [ "$same" = 1 ]; then
   wseg 7d "$d7p" "$d7r" 0 "$d7k" "$d7l"
   wseg F "$fbp" "$fbr" 0 "$fbk" "$fbl" nopred
-  [ "$NORESET" = 0 ] && { fmt_reset "$d7r"; out+="#[fg=${C_DIM},bg=${C_BG}] ${reset_txt}"; }
+  [ "$NORESET" = 0 ] && { fmt_reset "$d7r"; out+="#[fg=${C_DIM},bg=${C_BG}] ${reset_txt}$TL"; }
 else
   [ "$d7ok" = 1 ] && wseg 7d "$d7p" "$d7r" 1 "$d7k" "$d7l"
   [ "$fbok" = 1 ] && wseg F "$fbp" "$fbr" 1 "$fbk" "$fbl" nopred
@@ -274,8 +288,9 @@ render_codex() { # 进入时 out 为空,只往里写 Codex 段
   # an already-written cache stops showing `5h 0% <weekly reset>` immediately.
   if [ "$cx_h5p" != - ] && [ "$cx_h5r" != - ] && \
      { [ "$cx_h5p" != "$cx_d7p" ] || [ "$cx_h5r" != "$cx_d7r" ]; }; then
-    pct_col "$cx_h5p"; out+="#[fg=${col},bg=${C_BG}] 5h${cx_h5p}%"
+    pct_col "$cx_h5p"; out+="#[fg=${col},bg=${C_BG}] 5h$G${cx_h5p}%"
     [ "$NORESET" = 0 ] && { fmt_left $((cx_h5r - now)); out+="#[fg=${C_DIM}] ${left}"; }
+    out+="$TL"
   fi
 
   if [ "$cx_d7p" != - ] && [ "$cx_d7r" != - ]; then
@@ -313,8 +328,9 @@ render_agy() { # 进入时 out 为空,只往里写 AGY 段
   if [ "$ag_h5p" != - ] && [ "$ag_h5r" != - ]; then
     h5_pred_for "$AGY_HIST" "$ag_h5r"; h5_state_for "$AGY_STATE" "$ag_h5p" "$ag_h5r"
     if [ "$h5show" = 1 ]; then
-      pct_col "$ag_h5p"; out+="#[fg=${col},bg=${C_BG}] 5h${ag_h5p}%"
+      pct_col "$ag_h5p"; out+="#[fg=${col},bg=${C_BG}] 5h$G${ag_h5p}%"
       [ "$NORESET" = 0 ] && { fmt_left $((ag_h5r - now)); out+="#[fg=${C_DIM}] ${left}"; }
+      out+="$TL"
     fi
   fi
 
@@ -333,8 +349,9 @@ render_agy() { # 进入时 out 为空,只往里写 AGY 段
         show_r=0
       fi
     fi
-    pct_col "${WP[i]}"; out+="#[fg=${col},bg=${C_BG}] ${WL[i]}${WP[i]}%"
+    pct_col "${WP[i]}"; out+="#[fg=${col},bg=${C_BG}] ${WL[i]}$G${WP[i]}%"
     if [ "$show_r" = 1 ]; then fmt_reset "${WR[i]}"; out+="#[fg=${C_DIM}] ${reset_txt}"; fi
+    out+="$TL"
   done
   end_block
 }
@@ -386,10 +403,16 @@ render
 fit_avail
 if [ -n "$avail" ] && [ -n "$out" ]; then
   vis_w "$out"
-  if [ "$w" -gt "$avail" ]; then
-    NORESET=1; render; vis_w "$out"
-    [ "$w" -gt "$avail" ] && out=""
-  fi
+  # 宽松 → 宽松项间一格 → 紧凑 → 紧凑去重置时刻 → 整段不显示
+  for step in 2 0 noreset hide; do
+    [ "$w" -le "$avail" ] && break
+    case $step in
+      noreset) NORESET=1 ;;
+      hide)    out=""; break ;;
+      *)       set_layout "$step" ;;
+    esac
+    render; vis_w "$out"
+  done
 fi
 [ -n "$out" ] && printf '%s' "$out"
 exit 0
