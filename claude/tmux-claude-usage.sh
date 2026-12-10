@@ -26,17 +26,27 @@
 #     AGY 的 `3p`(Claude&GPT)与 `Ar`(Argon)常显;`Gm`(普通 Gemini Flash/Pro)在已用 ≥ AGY_GM_SHOW%(默认 5%)或前两者缺失时才显。
 #   5h 平时隐藏:按最近 RATE_WIN 秒的燃速外推到重置时刻,预测 ≥ H5_SHOW_PRED 或已用 ≥ H5_SHOW_USED 才出现;
 #     出现后预测回落到 H5_KEEP_PRED 以下且 H5_KEEP_SECS 秒内未再触发才隐藏(防闪:一出现整行会左移)。
-#     5h 只显示 `5h 已用% 距重置`,不显示 `→ 预测%`(2026-12-04 起,省横向空间)。
+#     Claude 5h 只显示 `5h 已用%`:2026-12-04 起去掉 `→ 预测%`,2026-12-10 起去掉距重置时长(本机基本碰不到 5h 重置)。
+#     Codex / AGY 的 5h 仍显示距重置时长。
 #     Fable 同样不显示 `→ 预测%`(2026-12-04 起),只剩 7d 带预测。
 #   配色:Claude(深橙底)、Codex(深蓝底)、AGY(深紫底)各自使用低饱和度深色背景,文字使用高对比浅色;
 #     用量/预测阈值仍保留深色层次,数字逻辑不变。
+#
+#   按需显示(2026-12-10 起):第 2 参数给客户端 tty 时,查这个客户端的屏宽、左侧徽标宽、全部窗口标签宽,
+#     算出标签右边还剩多少格;放不下就先去掉重置时刻 / 距重置时长,还放不下整段不显示。
+#     这样右侧额度永远不挤占窗口标签,两行窗口标签各自都不截断,上下对齐(见 tmux-status-extra.conf)。
+#     测试钩子 TMUX_CLAUDE_AVAIL 直接给可用格数。
+#   紧凑排版(2026-12-10 起):`5h25% 7d21→87% F15% 周六18:00`——标签与数字之间、星期与时刻之间不留空格,
+#     有预测时已用值省掉 %(`7d21→87%`),各项之间只留一个空格,Fable 缩写为 `F`。Codex / AGY 同样排版。
 #
 # 参数:`codex` 只输出 Codex 段,`claude` 只输出 Claude 段,`agy` 只输出 AGY 段,
 #   `top` 输出第 1 行右侧(AGY + Codex),不带参数三段都输出(AGY → Codex → Claude)。
 # 测试钩子:TMUX_CLAUDE_DIR / TMUX_CODEX_STATE_DIR / TMUX_AGY_STATE_DIR 改数据目录、TMUX_CLAUDE_NOW 固定「现在」(设了就不触发轮询)。
 
 export TZ=UTC             # 按本机 UTC 时区格式化时间
+export LC_ALL=C.UTF-8     # 按字符(而非字节)数宽度,见 vis_w
 ONLY=$1                   # codex | claude | agy | top | 空=全部
+CLIENT=$2                 # 可选:tmux 客户端 tty,给了就按窗口标签剩下的空间逐级精简(见 fit_avail)
 
 DIR=${TMUX_CLAUDE_DIR:-$HOME/.claude}
 API="$DIR/tmux-claude-usage-api.dat"
@@ -153,7 +163,7 @@ fmt_reset() { # $1=epoch → reset_txt="周四 07:00"(UTC;无夏令时,日序号
          *) printf -v label '%(%-m/%-d)T' "$r" ;;
        esac ;;
   esac
-  reset_txt="$label $hm"
+  reset_txt="$label$hm"
 }
 week_pred() { # $1=已用% $2=重置 epoch $3=24h燃速(%/周,或 -) $4=上周终值%(或 -) → pred(算不出为空)
   pred=""
@@ -173,13 +183,16 @@ week_pred() { # $1=已用% $2=重置 epoch $3=24h燃速(%/周,或 -) $4=上周�
 }
 
 out=""
+# 排版约定:每一项以一个空格开头、不带结尾空格;整块末尾由 end_block 补一个同底色空格。
+# NORESET=1 时(放不下,见 fit_avail)不显示重置时刻 / 距重置时长。
+NORESET=0
 wseg() { # $1=标签 $2=已用% $3=重置 $4=1 附带重置时刻 $5=24h燃速 $6=上周终值 $7=nopred 不显示预测
-  pct_col "$2"; out+="#[fg=${col},bg=${C_BG}] $1 $2%"
+  pct_col "$2"; out+="#[fg=${col},bg=${C_BG}] $1$2"
   pred=""; [ "$7" = nopred ] || week_pred "$2" "$3" "${5:--}" "${6:--}"
-  if [ -n "$pred" ]; then pred_col "$pred"; out+="#[fg=${col}] → ${pred}%"; fi
-  if [ "$4" = 1 ]; then fmt_reset "$3"; out+="#[fg=${C_DIM}] ${reset_txt}"; fi
-  out+=" "
+  if [ -n "$pred" ]; then pred_col "$pred"; out+="#[fg=${col}]→${pred}%"; else out+="%"; fi
+  if [ "$4" = 1 ] && [ "$NORESET" = 0 ]; then fmt_reset "$3"; out+="#[fg=${C_DIM}] ${reset_txt}"; fi
 }
+end_block() { [ -n "$out" ] && out+="#[bg=${C_BG}] "; }
 
 # --- 5h:算燃速预测 + 显隐状态机(Claude 与 AGY 共用) ---
 h5_pred_for() { # $1=历史文件 $2=重置时刻 → h5pred(算不出为空)
@@ -217,11 +230,12 @@ h5_state_for() { # $1=状态文件 $2=5h已用% $3=5h重置 → h5show;状态文
   [ "$line" != "$shown $lastt $sreset" ] && printf '%s\n' "$line" > "$sf" 2>/dev/null
   h5show=$nshown
 }
+render_claude() { # 进入时 out 为空,只往里写 Claude 段
+use_palette claude
 if [ "$h5p" != - ] && [ "$h5r" != - ]; then
   h5_pred_for "$HIST" "$h5r"; h5_state_for "$STATE" "$h5p" "$h5r"
   if [ "$h5show" = 1 ]; then
-    pct_col "$h5p"; out+="#[fg=${col},bg=${C_BG}] 5h ${h5p}%"   # 2026-12-04 起不显示 5h `→ 预测%`(省横向空间),预测只用于决定显隐
-    fmt_left $((h5r - now)); out+="#[fg=${C_DIM}] ${left} "
+    pct_col "$h5p"; out+="#[fg=${col},bg=${C_BG}] 5h${h5p}%"   # 只显示已用%:2026-12-04 起去掉 `→ 预测%`,2026-12-10 起去掉距重置时长
   fi
 fi
 
@@ -232,12 +246,14 @@ same=0
 if [ "$d7ok" = 1 ] && [ "$fbok" = 1 ]; then diff=$((d7r - fbr)); [ "${diff#-}" -le "$SAME_RESET" ] && same=1; fi
 if [ "$same" = 1 ]; then
   wseg 7d "$d7p" "$d7r" 0 "$d7k" "$d7l"
-  wseg Fable "$fbp" "$fbr" 0 "$fbk" "$fbl" nopred
-  fmt_reset "$d7r"; out+="#[fg=${C_DIM},bg=${C_BG}] ${reset_txt} "
+  wseg F "$fbp" "$fbr" 0 "$fbk" "$fbl" nopred
+  [ "$NORESET" = 0 ] && { fmt_reset "$d7r"; out+="#[fg=${C_DIM},bg=${C_BG}] ${reset_txt}"; }
 else
   [ "$d7ok" = 1 ] && wseg 7d "$d7p" "$d7r" 1 "$d7k" "$d7l"
-  [ "$fbok" = 1 ] && wseg Fable "$fbp" "$fbr" 1 "$fbk" "$fbl" nopred
+  [ "$fbok" = 1 ] && wseg F "$fbp" "$fbr" 1 "$fbk" "$fbl" nopred
 fi
+end_block
+}
 
 render_codex() { # 进入时 out 为空,只往里写 Codex 段
   local cts raw_h5p raw_h5r raw_d7p raw_d7r raw_k raw_l
@@ -258,13 +274,14 @@ render_codex() { # 进入时 out 为空,只往里写 Codex 段
   # an already-written cache stops showing `5h 0% <weekly reset>` immediately.
   if [ "$cx_h5p" != - ] && [ "$cx_h5r" != - ] && \
      { [ "$cx_h5p" != "$cx_d7p" ] || [ "$cx_h5r" != "$cx_d7r" ]; }; then
-    pct_col "$cx_h5p"; out+="#[fg=${col},bg=${C_BG}] 5h ${cx_h5p}%"
-    fmt_left $((cx_h5r - now)); out+="#[fg=${C_DIM}] ${left} "
+    pct_col "$cx_h5p"; out+="#[fg=${col},bg=${C_BG}] 5h${cx_h5p}%"
+    [ "$NORESET" = 0 ] && { fmt_left $((cx_h5r - now)); out+="#[fg=${C_DIM}] ${left}"; }
   fi
 
   if [ "$cx_d7p" != - ] && [ "$cx_d7r" != - ]; then
     wseg 7d "$cx_d7p" "$cx_d7r" 1 "$cx_k" "$cx_l"
   fi
+  end_block
 }
 
 render_agy() { # 进入时 out 为空,只往里写 AGY 段
@@ -296,8 +313,8 @@ render_agy() { # 进入时 out 为空,只往里写 AGY 段
   if [ "$ag_h5p" != - ] && [ "$ag_h5r" != - ]; then
     h5_pred_for "$AGY_HIST" "$ag_h5r"; h5_state_for "$AGY_STATE" "$ag_h5p" "$ag_h5r"
     if [ "$h5show" = 1 ]; then
-      pct_col "$ag_h5p"; out+="#[fg=${col},bg=${C_BG}] 5h ${ag_h5p}%"
-      fmt_left $((ag_h5r - now)); out+="#[fg=${C_DIM}] ${left} "
+      pct_col "$ag_h5p"; out+="#[fg=${col},bg=${C_BG}] 5h${ag_h5p}%"
+      [ "$NORESET" = 0 ] && { fmt_left $((ag_h5r - now)); out+="#[fg=${C_DIM}] ${left}"; }
     fi
   fi
 
@@ -309,21 +326,18 @@ render_agy() { # 进入时 out 为空,只往里写 AGY 段
   local wn=${#WL[@]} i show_r
   for ((i = 0; i < wn; i++)); do
     show_r=0
-    if [ "${WP[i]}" -ge "$AGY_RESET_SHOW" ]; then
+    if [ "$NORESET" = 0 ] && [ "${WP[i]}" -ge "$AGY_RESET_SHOW" ]; then
       show_r=1
       # 下一个桶也要显示重置且同一窗口:合并,只在后一个后面显示一次
       if [ $((i + 1)) -lt "$wn" ] && [ "${WP[i+1]}" -ge "$AGY_RESET_SHOW" ] && same_win "${WR[i]}" "${WR[i+1]}"; then
         show_r=0
       fi
     fi
-    pct_col "${WP[i]}"; out+="#[fg=${col},bg=${C_BG}] ${WL[i]} ${WP[i]}%"
-    if [ "$show_r" = 1 ]; then fmt_reset "${WR[i]}"; out+="#[fg=${C_DIM}] ${reset_txt} "; else out+=" "; fi
+    pct_col "${WP[i]}"; out+="#[fg=${col},bg=${C_BG}] ${WL[i]}${WP[i]}%"
+    if [ "$show_r" = 1 ]; then fmt_reset "${WR[i]}"; out+="#[fg=${C_DIM}] ${reset_txt}"; fi
   done
+  end_block
 }
-
-claude_out=$out
-out=""; render_codex; codex_out=$out
-out=""; render_agy;   agy_out=$out
 
 join_segs() {
   local res="" s
@@ -335,13 +349,47 @@ join_segs() {
   out=$res
 }
 
-case $ONLY in
-  codex)  out=$codex_out ;;
-  claude) out=$claude_out ;;
-  agy)    out=$agy_out ;;
-  top)    join_segs "$agy_out" "$codex_out" ;;
-  *)      join_segs "$agy_out" "$codex_out" "$claude_out" ;;
-esac
+render() { # 按 ONLY 渲染,结果在 out
+  local claude_out codex_out agy_out
+  out=""; render_claude; claude_out=$out
+  out=""; render_codex;  codex_out=$out
+  out=""; render_agy;    agy_out=$out
+  case $ONLY in
+    codex)  out=$codex_out ;;
+    claude) out=$claude_out ;;
+    agy)    out=$agy_out ;;
+    top)    join_segs "$agy_out" "$codex_out" ;;
+    *)      join_segs "$agy_out" "$codex_out" "$claude_out" ;;
+  esac
+  [ -n "$out" ] && out+="#[default]"
+}
 
-[ -n "$out" ] && printf '%s#[default] ' "$out"
+vis_w() { # $1=带样式的串 → w=显示格宽(去掉 #[…];中文按 2 格,其余按 1 格)
+  local t=$1 n
+  while [[ $t =~ ^(.*)'#['[^]]*']'(.*)$ ]]; do t=${BASH_REMATCH[1]}${BASH_REMATCH[2]}; done
+  n=${t//[一-龥]/}
+  w=$(( ${#t} + ${#t} - ${#n} ))
+}
+fit_avail() { # → avail=窗口标签右边剩下的格数;算不出为空(不精简)
+  avail=$TMUX_CLAUDE_AVAIL
+  [ -n "$avail" ] && return
+  [ -n "$CLIENT" ] || return
+  local cw lw tw
+  # 两行左侧同宽(第 2 行左块按 status-left 宽度补齐);每个标签 = @tab_max + 两侧各 1 空格,分隔符为空
+  read -r cw lw tw < <(tmux display-message -c "$CLIENT" -p \
+    '#{client_width} #{w:#{s/#\[[^]]*\]//:#{T:status-left}}} #{w:#{W:#{p/#{e|+|:#{E:@tab_max},2}:}}}' 2>/dev/null)
+  isnum "$cw" && isnum "$lw" && isnum "$tw" || return
+  avail=$(( cw - lw - tw ))
+}
+
+render
+fit_avail
+if [ -n "$avail" ] && [ -n "$out" ]; then
+  vis_w "$out"
+  if [ "$w" -gt "$avail" ]; then
+    NORESET=1; render; vis_w "$out"
+    [ "$w" -gt "$avail" ] && out=""
+  fi
+fi
+[ -n "$out" ] && printf '%s' "$out"
 exit 0
