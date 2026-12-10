@@ -203,7 +203,8 @@ wseg() { # $1=标签 $2=已用% $3=重置 $4=1 附带重置时刻 $5=24h燃速 $
   pct_col "$2"; out+="#[fg=${col},bg=${C_BG}] $1$G$2"
   pred=""; [ "$7" = nopred ] || week_pred "$2" "$3" "${5:--}" "${6:--}"
   if [ -n "$pred" ]; then pred_col "$pred"; out+="${PW}#[fg=${col}]${ARW}${pred}%"; else out+="%"; fi
-  if [ "$4" = 1 ] && [ "$NORESET" = 0 ]; then fmt_reset "$3"; out+="#[fg=${C_DIM}] ${reset_txt}"; fi
+  # 重置时刻前的间隔与项间距一致(宽松两格):第 1 行 `74%  周四 09:03` 与第 2 行 `F 15%  周六 18:00` 才能上下对齐
+  if [ "$4" = 1 ] && [ "$NORESET" = 0 ]; then fmt_reset "$3"; out+="$TL#[fg=${C_DIM}] ${reset_txt}"; fi
   out+="$TL"
 }
 end_block() { [ -n "$out" ] && [ -z "$TL" ] && out+="#[bg=${C_BG}] "; }
@@ -350,7 +351,7 @@ render_agy() { # 进入时 out 为空,只往里写 AGY 段
       fi
     fi
     pct_col "${WP[i]}"; out+="#[fg=${col},bg=${C_BG}] ${WL[i]}$G${WP[i]}%"
-    if [ "$show_r" = 1 ]; then fmt_reset "${WR[i]}"; out+="#[fg=${C_DIM}] ${reset_txt}"; fi
+    if [ "$show_r" = 1 ]; then fmt_reset "${WR[i]}"; out+="$TL#[fg=${C_DIM}] ${reset_txt}"; fi
     out+="$TL"
   done
   end_block

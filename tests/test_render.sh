@@ -59,6 +59,9 @@ echo "$NOW 0 $H5R 0 $R 0 $R 0 $R - - - - - -" > $A/tmux-agy-usage.dat
 chk "$(run agy)" "" "AGY: 全 0% 整段不出现"
 # 17 top 模式 AGY 为空时只剩 Codex,不留多余分隔
 chk "$(run top)" "7d 40% → 80% 周四 07:00" "top: AGY 空时只剩 Codex"
+# 17b 两行上下对齐:不折叠空格,第 1 行(Codex 单独带重置)与第 2 行(Claude 合并重置)末尾「%  周四 07:00 」间隔一致
+raw() { TMUX_CLAUDE_DIR=$D TMUX_CODEX_STATE_DIR=$C TMUX_AGY_STATE_DIR=$A TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" "$1" | sed 's/#\[[^]]*\]//g'; }
+chk "$(raw top | grep -o '% *周四 07:00 *$')|$(raw claude | grep -o '% *周四 07:00 *$')" "%  周四 07:00 |%  周四 07:00 " "两行重置时刻前同为两格,数字上下对齐"
 # 18 按需显示:放得下用宽松排版;放不下改紧凑;再放不下去重置时刻;还放不下整段不显示(宽度含末尾同底色空格)
 NOW=$((R-WEEK/2)); echo "$NOW 8 $((NOW+3600)) 30 $R 3 $R - - - -" > $D/tmux-claude-usage-api.dat; rm -f $D/tmux-claude-usage-5h.state $D/tmux-claude-usage-5h.hist
 fit() { TMUX_CLAUDE_AVAIL=$1 run claude; }
