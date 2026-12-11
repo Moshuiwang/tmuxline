@@ -22,6 +22,13 @@ WAIT_WARN=600
 SUB_STALE=1800   # 与 tmux-claude-hook.sh 一致
 C_WARN="#f9e2af"
 T=${TMUX_CLAUDE_TMUX:-tmux}
+# 兜底(2026-12-11):PATH 里的 tmux 可能与服务端版本不符(tz:PATH 落到 /usr/bin/tmux 3.4,服务端是 3.8,连不上且报错被吞,
+# 时长永远 0m、青点不闪)。#() 与 run-shell 都会带上 TMUX=<socket>,<服务端 pid>,…,直接用服务端自己的可执行文件。
+# 正常途径是 tmux.conf 开头修正全局 PATH;这里防的是没重载配置、或配置没生效的情况。回归测试:tests/test_tmux_path.sh。
+if [ -z "$TMUX_CLAUDE_TMUX" ] && [ -n "$TMUX" ]; then
+  spid=${TMUX#*,}; spid=${spid%%,*}
+  sexe=$(readlink "/proc/$spid/exe" 2>/dev/null) && [ -x "$sexe" ] && T=$sexe
+fi
 if [ -n "$TMUX_CLAUDE_NOW" ]; then now=$TMUX_CLAUDE_NOW; else printf -v now '%(%s)T' -1; fi
 
 cmds=()
