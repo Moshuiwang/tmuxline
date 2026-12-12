@@ -7,7 +7,7 @@ chk() { if [ "$1" = "$2" ]; then echo "ok   $3 → $1"; else echo "FAIL $3: got 
 WEEK=604800; R=1790233200   # 周四 07:00 UTC
 # 1 周初 2 小时(<1 天),无燃速无上周 → 不显示预测(与改前一致)
 NOW=$((R-WEEK+7200)); echo "$NOW 8 $((NOW+3600)) 4 $R 3 $R - - - -" > $D/tmux-claude-usage-api.dat
-chk "$(run claude)" "7d 4% F 3%" "周初无数据不预测"
+chk "$(run claude)" "7d 4% F 3% 周四 07:00" "周初无数据不预测"
 # 2 周初 2 小时,有上周终值 110 → 4+110*0.988≈113
 echo "$NOW 8 $((NOW+3600)) 4 $R 3 $R - 110 - 40" > $D/tmux-claude-usage-api.dat
 chk "$(run claude)" "7d 4% → 113% F 3% 周四 07:00" "周初用上周终值顶上"
@@ -25,7 +25,7 @@ echo "$NOW 8 $((NOW+3600)) 60 $R 3 $R" > $D/tmux-claude-usage-api.dat
 chk "$(run claude)" "7d 60% → 120% F 3% 周四 07:00" "旧七列文件兼容"
 # 6b 预测恰好 100% 不显示,101% 以上才显示
 echo "$NOW 8 $((NOW+3600)) 50 $R 3 $R" > $D/tmux-claude-usage-api.dat
-chk "$(run claude)" "7d 50% F 3%" "预测 100% 不显示"
+chk "$(run claude)" "7d 50% F 3% 周四 07:00" "预测 100% 不显示"
 echo "$NOW 8 $((NOW+3600)) 51 $R 3 $R" > $D/tmux-claude-usage-api.dat
 chk "$(run claude)" "7d 51% → 102% F 3% 周四 07:00" "预测 102% 显示"
 # 7 codex 七列:周初 2h,已用 2,上周 120 → 2+119=121;燃速 - ;5h 缺
@@ -33,22 +33,22 @@ NOW=$((R-WEEK+7200)); echo "$NOW - - 2 $R - 120" > $C/tmux-codex-usage.dat
 chk "$(run codex)" "7d 2% → 121% 周四 07:00" "codex 周初上周终值"
 # 8 codex 旧五列
 echo "$NOW - - 2 $R" > $C/tmux-codex-usage.dat
-chk "$(run codex)" "7d 2%" "codex 旧五列兼容"
+chk "$(run codex)" "7d 2% 周四 07:00" "codex 旧五列兼容"
 # 8a 过满 1 天才按平均节奏预测:差 1 秒不预测,满 1 天 20×7=140
 NOW=$((R-WEEK+86399)); echo "$NOW - - 20 $R - 0" > $C/tmux-codex-usage.dat
-chk "$(run codex)" "7d 20%" "周窗口差 1 秒满 1 天:不按平均节奏预测"
+chk "$(run codex)" "7d 20% 周四 07:00" "周窗口差 1 秒满 1 天:不按平均节奏预测"
 NOW=$((R-WEEK+86400)); echo "$NOW - - 20 $R - 0" > $C/tmux-codex-usage.dat
 chk "$(run codex)" "7d 20% → 140% 周四 07:00" "周窗口满 1 天:按平均节奏预测"
 # 8b codex 5h:平时隐藏;已用>50% 且预测≥100% 带距重置时长;预测 90~99 或已用≤50% 不带
 NOW=$((R-WEEK/2)); H5R=$((NOW+3600))
 cx5() { rm -f $C/tmux-codex-usage-5h.state; printf '%s %s %s\n%s %s %s\n' $((NOW-1800)) "$1" $H5R $NOW "$2" $H5R > $C/tmux-codex-usage-5h.hist
   echo "$NOW $2 $H5R 2 $R - -" > $C/tmux-codex-usage.dat; run codex; }
-chk "$(cx5 60 60)" "7d 2%" "codex 5h 60% 不涨:隐藏"
-chk "$(cx5 50 70)" "5h 70% 1h0m 7d 2%" "codex 5h 70%→110%:带重置"
-chk "$(cx5 50 64)" "5h 64% 7d 2%" "codex 5h 64%→92%:只显示已用"
-chk "$(cx5 20 50)" "5h 50% 7d 2%" "codex 5h 已用恰好 50%:不带重置"
-chk "$(cx5 85 85)" "5h 85% 7d 2%" "codex 5h 85% 但够用:不带重置"
-chk "$(cx5 100 100)" "5h 100% 1h0m 7d 2%" "codex 5h 用满:带重置"
+chk "$(cx5 60 60)" "7d 2% 周四 07:00" "codex 5h 60% 不涨:隐藏"
+chk "$(cx5 50 70)" "5h 70% 1h0m 7d 2% 周四 07:00" "codex 5h 70%→110%:带重置"
+chk "$(cx5 50 64)" "5h 64% 7d 2% 周四 07:00" "codex 5h 64%→92%:只显示已用"
+chk "$(cx5 20 50)" "5h 50% 7d 2% 周四 07:00" "codex 5h 已用恰好 50%:不带重置"
+chk "$(cx5 85 85)" "5h 85% 7d 2% 周四 07:00" "codex 5h 85% 但够用:不带重置"
+chk "$(cx5 100 100)" "5h 100% 1h0m 7d 2% 周四 07:00" "codex 5h 用满:带重置"
 rm -f $C/tmux-codex-usage-5h.*
 # 9 上限 999
 NOW=$((R-WEEK/2)); echo "$NOW 8 $((NOW+3600)) 30 $R 3 $R 5000 - - -" > $D/tmux-claude-usage-api.dat
@@ -57,7 +57,7 @@ chk "$(run claude)" "7d 30% → 999% F 3% 周四 07:00" "上限 999"
 NOW=$((R-WEEK/2)); H5R=$((NOW+3600))
 echo "$NOW 70 $H5R 30 $R 3 $R - - - -" > $D/tmux-claude-usage-api.dat
 printf '%s 50 %s\n%s 70 %s\n' $((NOW-1800)) $((H5R-1)) $NOW $H5R > $D/tmux-claude-usage-5h.hist; rm -f $D/tmux-claude-usage-5h.state
-chk "$(run claude)" "5h 70% 7d 30% F 3%" "5h 抖动样本照算"
+chk "$(run claude)" "5h 70% 7d 30% F 3% 周四 07:00" "5h 抖动样本照算"
 # 11 重置时刻抖 1 秒仍显示 07:00
 echo "$NOW - - 80 $((R-1)) - - - - - -" > $D/tmux-claude-usage-api.dat
 chk "$(run claude)" "7d 80% → 160% 周四 07:00" "重置时刻抖 1 秒仍显示整分"
@@ -71,7 +71,7 @@ echo "$NOW 10 $H5R 50 $R 18 $R 12 $((R+3600)) - - - - - -" > $A/tmux-agy-usage.d
 chk "$(run agy)" "3p 50% Ar 18% Gm 12%" "AGY: <80% 不显示重置时刻"
 # 14 top 模式拼接 AGY + Codex
 echo "$NOW - - 40 $R - -" > $C/tmux-codex-usage.dat
-chk "$(run top)" "3p 50% Ar 18% Gm 12% 7d 40%" "top: 拼接 AGY 与 Codex"
+chk "$(run top)" "3p 50% Ar 18% Gm 12% 7d 40% 周四 07:00" "top: 拼接 AGY 与 Codex"
 # 14b AGY 5h 因燃速触发显示:已用 ≤50% 只显示百分比,>50% 才带距重置时长
 ag5() { rm -f $A/tmux-agy-usage-5h.state; printf '%s %s %s\n%s %s %s\n' $((NOW-1800)) "$1" $H5R $NOW "$2" $H5R > $A/tmux-agy-usage-5h.hist
   echo "$NOW $2 $H5R 50 $R - - - - - - - - - -" > $A/tmux-agy-usage.dat; run agy; }
@@ -85,16 +85,14 @@ chk "$(run agy)" "Ar 80% 周四 07:00 Gm 12%" "AGY: 0% 隐藏 + 仅 ≥80% 显�
 echo "$NOW 0 $H5R 0 $R 0 $R 0 $R - - - - - -" > $A/tmux-agy-usage.dat
 chk "$(run agy)" "" "AGY: 全 0% 整段不出现"
 # 17 top 模式 AGY 为空时只剩 Codex,不留多余分隔
-chk "$(run top)" "7d 40%" "top: AGY 空时只剩 Codex"
+chk "$(run top)" "7d 40% 周四 07:00" "top: AGY 空时只剩 Codex"
 # 17b 两行上下对齐:不折叠空格,第 1 行(Codex 单独带重置)与第 2 行(Claude 合并重置)末尾「%  周四 07:00 」间隔一致
 raw() { TMUX_CLAUDE_DIR=$D TMUX_CODEX_STATE_DIR=$C TMUX_AGY_STATE_DIR=$A TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" "$1" | sed 's/#\[[^]]*\]//g'; }
 echo "$NOW - - 60 $R - -" > $C/tmux-codex-usage.dat
 chk "$(raw top | grep -o '% *周四 07:00 *$')|$(raw claude | grep -o '% *周四 07:00 *$')" "%  周四 07:00 |%  周四 07:00 " "两行重置时刻前同为两格,数字上下对齐"
-# 17c 重置时刻按需:已用 ≥80% 或有箭头才带;合并显示时任一项满足即可
-NOW=$((R-3600)); w7() { echo "$NOW - - $1 $R $2 $R - - - -" > $D/tmux-claude-usage-api.dat; run claude; }
-chk "$(w7 80 3)" "7d 80% F 3% 今天 07:00" "7d 80% 无箭头也带重置"
-chk "$(w7 79 3)" "7d 79% F 3%" "7d 79% 无箭头不带重置"
-chk "$(w7 10 80)" "7d 10% F 80% 今天 07:00" "F 80% 带重置"
+# 17c 重置时刻一直显示:用量低、没有箭头也带
+NOW=$((R-3600)); echo "$NOW - - 7 $R 3 $R - - - -" > $D/tmux-claude-usage-api.dat
+chk "$(run claude)" "7d 7% F 3% 今天 07:00" "用量低也带重置时刻"
 # 17d 数据超过 30 分钟没更新:文字不变,数字整段变灰(只剩 DIM 一种前景色)
 NOW=$((R-WEEK/2)); fgs() { TMUX_CLAUDE_DIR=$D TMUX_CODEX_STATE_DIR=$C TMUX_AGY_STATE_DIR=$A TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" "$1" | grep -o 'fg=#[0-9a-f]*' | sort -u | tr '\n' ' '; }
 echo "$((NOW-1800)) - - 60 $R - -" > $C/tmux-codex-usage.dat; chk "$(fgs codex)" "fg=#9eb6cc fg=#df8da7 fg=#e4b35e " "codex 30 分钟内正常配色"
@@ -105,9 +103,9 @@ rm -f $D/tmux-claude-usage.dat
 # 17e codex 5h 窗口开始 30 分钟内不按预测触发;已用 ≥80% 仍触发
 q5() { NOW=$((R-WEEK/2)); local r=$((NOW+18000-$1)); rm -f $C/tmux-codex-usage-5h.state
   printf '%s 0 %s\n%s %s %s\n' $((NOW-900)) $r $NOW $2 $r > $C/tmux-codex-usage-5h.hist; echo "$NOW $2 $r 2 $R - -" > $C/tmux-codex-usage.dat; run codex; }
-chk "$(q5 1799 20)" "7d 2%" "codex 5h 开窗不足 30 分钟:跳变不弹出"
-chk "$(q5 1800 20)" "5h 20% 7d 2%" "codex 5h 开窗满 30 分钟:照常预警"
-chk "$(q5 1000 80)" "5h 80% 7d 2%" "codex 5h 开窗不足 30 分钟但已用 80%:仍显示"
+chk "$(q5 1799 20)" "7d 2% 周四 07:00" "codex 5h 开窗不足 30 分钟:跳变不弹出"
+chk "$(q5 1800 20)" "5h 20% 7d 2% 周四 07:00" "codex 5h 开窗满 30 分钟:照常预警"
+chk "$(q5 1000 80)" "5h 80% 7d 2% 周四 07:00" "codex 5h 开窗不足 30 分钟但已用 80%:仍显示"
 # 17f 窄屏紧凑段:A 与 F 取较高;过期 24h 的数据不显示
 H=$W/home; mkdir -p $H/.claude $H/.local/state/tmux-codex-quota $H/.local/state/tmux-agy-quota; T=$(date +%s)
 cmp() { echo "$T - - 90 1 $1 1 - - - -" > $H/.claude/tmux-claude-usage-api.dat; echo "$T 0 1 $2 1 - - - - - - - - - -" > $H/.local/state/tmux-agy-quota/tmux-agy-usage.dat
