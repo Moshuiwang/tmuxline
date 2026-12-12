@@ -20,6 +20,7 @@
 #     a. 本周平均节奏:已用% ÷ 窗口已过比例;窗口已过不足 EARLY_FRAC% 时改用上周终值当节奏
 #        (已用 + 上周终值 × 剩余比例),连上周数据也没有才不算;
 #     b. 最近燃速外推:已用 + 燃速 × 剩余时间(燃速由轮询器算好写在数据文件里,跨周重置也连续)。
+#     预测 > WEEK_PRED_SHOW% 才显示箭头和预测,否则只显示已用%(2026-12-12 起)。
 #     取较高者的用意:停一天不会塌成「没风险」(回落到周平均),猛干一天当天就能报出来。上限 999。
 #     重置时刻按 UTC(本机时区)显示 `周四 07:00`;
 #     相邻周桶重置相差 ≤ SAME_RESET 秒视为同一窗口,只显示一次;不显示距重置倒计时。
@@ -27,7 +28,8 @@
 #   5h 平时隐藏:按最近 RATE_WIN 秒的燃速外推到重置时刻,预测 ≥ H5_SHOW_PRED 或已用 ≥ H5_SHOW_USED 才出现;
 #     出现后预测回落到 H5_KEEP_PRED 以下且 H5_KEEP_SECS 秒内未再触发才隐藏(防闪:一出现整行会左移)。
 #     Claude 5h 只显示 `5h 已用%`:2026-12-04 起去掉 `→ 预测%`,2026-12-10 起去掉距重置时长(本机基本碰不到 5h 重置)。
-#     Codex / AGY 的 5h 仍显示距重置时长。
+#     Codex 的 5h 显隐与 Claude 相同(2026-12-12 起),已用 > CODEX_RESET_USED% 且预测 ≥ 100% 时才带距重置时长;
+#     AGY 的 5h 出现时始终带距重置时长。
 #     Fable 同样不显示 `→ 预测%`(2026-12-04 起),只剩 7d 带预测。
 #   配色:Claude(深橙底)、Codex(深蓝底)、AGY(深紫底)各自使用低饱和度深色背景,文字使用高对比浅色;
 #     用量/预测阈值仍保留深色层次,数字逻辑不变。
@@ -61,6 +63,8 @@ POLL="$DIR/tmux-claude-usage-poll.sh"
 
 CODEX_DIR=${TMUX_CODEX_STATE_DIR:-$HOME/.local/state/tmux-codex-quota}
 CODEX_CACHE="$CODEX_DIR/tmux-codex-usage.dat"
+CODEX_HIST="$CODEX_DIR/tmux-codex-usage-5h.hist"
+CODEX_STATE="$CODEX_DIR/tmux-codex-usage-5h.state"
 CODEX_LAST="$CODEX_DIR/tmux-codex-usage.last"
 CODEX_RUN_LOCK="$CODEX_DIR/tmux-codex-usage.refresh.lock"
 CODEX_REFRESH="$HOME/.codex/tmux-codex-quota-refresh.py"
@@ -82,6 +86,8 @@ SAME_RESET=300     # 周桶重置相差 ≤5 分钟算同一窗口
 RATE_WIN=1800      # 5h 燃速取最近 30 分钟
 RATE_MIN_SPAN=600  # 至少跨 10 分钟的两个采样才算速度
 H5_SHOW_PRED=90; H5_SHOW_USED=80; H5_KEEP_PRED=80; H5_KEEP_SECS=900
+WEEK_PRED_SHOW=100 # 7d 预测 > 100%(到重置前会不够用)才显示 `→ 预测%`
+CODEX_RESET_USED=50 # Codex 5h 已用 > 50% 且预测 ≥ 100% 才带距重置时长
 AGY_GM_SHOW=5      # AGY 普通 Gemini 周桶已用 ≥ 5% 才常显(省横向空间)
 AGY_RESET_SHOW=80  # AGY 周桶已用 ≥ 80% 才显示重置时刻;0% 的桶整个不显示
 
@@ -202,14 +208,14 @@ set_layout 1
 wseg() { # $1=标签 $2=已用% $3=重置 $4=1 附带重置时刻 $5=24h燃速 $6=上周终值 $7=nopred 不显示预测
   pct_col "$2"; out+="#[fg=${col},bg=${C_BG}] $1$G$2"
   pred=""; [ "$7" = nopred ] || week_pred "$2" "$3" "${5:--}" "${6:--}"
-  if [ -n "$pred" ]; then pred_col "$pred"; out+="${PW}#[fg=${col}]${ARW}${pred}%"; else out+="%"; fi
+  if [ -n "$pred" ] && [ "$pred" -gt "$WEEK_PRED_SHOW" ]; then pred_col "$pred"; out+="${PW}#[fg=${col}]${ARW}${pred}%"; else out+="%"; fi
   # 重置时刻前的间隔与项间距一致(宽松两格):第 1 行 `74%  周四 09:03` 与第 2 行 `F 15%  周六 18:00` 才能上下对齐
   if [ "$4" = 1 ] && [ "$NORESET" = 0 ]; then fmt_reset "$3"; out+="$TL#[fg=${C_DIM}] ${reset_txt}"; fi
   out+="$TL"
 }
 end_block() { [ -n "$out" ] && [ -z "$TL" ] && out+="#[bg=${C_BG}] "; }
 
-# --- 5h:算燃速预测 + 显隐状态机(Claude 与 AGY 共用) ---
+# --- 5h:算燃速预测 + 显隐状态机(Claude / Codex / AGY 共用) ---
 h5_pred_for() { # $1=历史文件 $2=重置时刻 → h5pred(算不出为空)
   local hf=$1 target_r=$2
   h5pred=""
@@ -289,9 +295,15 @@ render_codex() { # 进入时 out 为空,只往里写 Codex 段
   # an already-written cache stops showing `5h 0% <weekly reset>` immediately.
   if [ "$cx_h5p" != - ] && [ "$cx_h5r" != - ] && \
      { [ "$cx_h5p" != "$cx_d7p" ] || [ "$cx_h5r" != "$cx_d7r" ]; }; then
-    pct_col "$cx_h5p"; out+="#[fg=${col},bg=${C_BG}] 5h$G${cx_h5p}%"
-    [ "$NORESET" = 0 ] && { fmt_left $((cx_h5r - now)); out+="#[fg=${C_DIM}] ${left}"; }
-    out+="$TL"
+    h5_pred_for "$CODEX_HIST" "$cx_h5r"; h5_state_for "$CODEX_STATE" "$cx_h5p" "$cx_h5r"
+    if [ "$h5show" = 1 ]; then
+      pct_col "$cx_h5p"; out+="#[fg=${col},bg=${C_BG}] 5h$G${cx_h5p}%"
+      if [ "$NORESET" = 0 ] && [ "$cx_h5p" -gt "$CODEX_RESET_USED" ] && \
+         { [ "$cx_h5p" -ge 100 ] || [ "${h5pred:-0}" -ge 100 ]; }; then
+        fmt_left $((cx_h5r - now)); out+="#[fg=${C_DIM}] ${left}"
+      fi
+      out+="$TL"
+    fi
   fi
 
   if [ "$cx_d7p" != - ] && [ "$cx_d7r" != - ]; then

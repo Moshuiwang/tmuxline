@@ -150,7 +150,10 @@ def _parse_usage_payload(payload: object) -> list[Bucket]:
         for item in raw_buckets:
             if not isinstance(item, dict):
                 continue
-            buckets.append(_parse_bucket(item, group_name))
+            try:
+                buckets.append(_parse_bucket(item, group_name))
+            except ProviderError:
+                continue  # 单个桶异常只丢这一个，不连累其余桶
 
     if not buckets:
         raise ProviderError("usage payload contains no buckets")
@@ -180,8 +183,9 @@ def _parse_bucket(item: dict, group_name: str) -> Bucket:
 
     used_pct = max(0, min(100, int(100 - rem_pct)))
     reset_raw = item.get("reset_time") or item.get("resetTime") or item.get("reset_at") or item.get("resetsAt")
-    if not isinstance(reset_raw, str) or not reset_raw.strip():
-        raise ProviderError("reset_time is not a non-empty string")
+    # 完全没用过的桶 agy 不给 reset_time：照常收下，重置时刻记为空(缓存里写 "-")
+    if not isinstance(reset_raw, str):
+        reset_raw = ""
     return Bucket(
         bucket_id=bucket_id,
         group_name=group_name,
