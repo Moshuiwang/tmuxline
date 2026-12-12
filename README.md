@@ -14,7 +14,7 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | `claude/tmux-claude-usage.sh` | `~/.claude/` | 额度段渲染器(每 2 秒被状态栏调用;参数 `claude` / `codex` / `agy` / `top`) |
 | `claude/tmux-claude-usage-poll.sh` | `~/.claude/` | Claude 额度轮询器:拉官方用量接口,写 `*-api.dat` 与 `*-7d.hist`,算 24h 燃速 |
 | `claude/tmux-claude-usage-rate.sh` | `~/.claude/` | 周燃速 / 上周终值计算函数(轮询器引用) |
-| `claude/tmux-usage-compact.sh` | `~/.claude/` | 窄屏用的紧凑额度段 `C95 A50 X47` |
+| `claude/tmux-usage-compact.sh` | `~/.claude/` | 窄屏用的紧凑额度段 `C95 A50 X47`;AGY(A)与 Fable(F)只显示已用较高的一个 |
 | `claude/tmux-claude-age.sh` | `~/.claude/` | 状态持续时长、闪烁开关(`●/○`、`◆/◇`、`▲/△`)、残留清理;优先用服务端自己的 tmux 可执行文件,PATH 里版本不符也照常工作 |
 | `claude/tmux-sysload.sh` | `~/.claude/` | 会话徽标下面的整机 CPU / 内存占用 `C23% M61%`(宽屏;超 80% 黄、超 90% 红) |
 | `claude/tmux-claude-hook.sh` | `~/.claude/` | Claude Code hooks 调用,写分屏变量 `@claude_state` |
@@ -49,7 +49,7 @@ git clone https://github.com/Moshuiwang/tmuxline ~/project/tmuxline
 1. **本周平均节奏**:已用 ÷ 窗口已过比例;窗口已过不足 5% 时改用上周终值当节奏(周初不再空白);
 2. **最近燃速外推**:跨周重置也连续。
 
-2026-12-12 起:预测超过 100%(到重置前会不够用)才显示箭头,否则只显示 `7d 21%`。Codex 的 5h 与 Claude 一样平时隐藏,预测 ≥ 90% 或已用 ≥ 80% 才出现;已用 > 50% 且预测 ≥ 100% 时附带距重置时长。
+2026-12-12 起:预测超过 100%(到重置前会不够用)才显示箭头,否则只显示 `7d 21%`。Codex 的 5h 与 Claude 一样平时隐藏,预测 ≥ 90%(窗口开始满 30 分钟后才看预测)或已用 ≥ 80% 才出现;已用 > 50% 且预测 ≥ 100% 时附带距重置时长。AGY 的 5h 已用 > 50% 时才附带距重置时长。7d / Fable 的重置时刻只在已用 ≥ 80% 或有预测箭头时显示。数据超过 30 分钟没更新时整段数字变灰。
 
 取较高者的用意:停一天不会塌成「没风险」(回落到周平均),猛干一天当天就报出来。改完当天燃速要攒够最小跨度历史才出数,「上周终值」要等下一次周重置。
 

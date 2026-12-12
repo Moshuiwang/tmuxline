@@ -47,6 +47,7 @@ RATE24_MIN_SPAN = 21600
 # so the last-week final and the 24h burn flickered.  Resets within
 # RESET_TOL seconds are the same window (matches the renderer's SAME_RESET).
 RESET_TOL = 300
+HISTORY_KEEP = 30  # 渲染器每 2 秒通读一遍且只用最近 30 分钟,留多了状态栏会越跑越慢
 WEEK_HISTORY_KEEP = 2500
 
 
@@ -318,7 +319,7 @@ def _append_history(observed_at: int, percent: str, reset: str) -> None:
     existing.append(f"{observed_at} {percent} {reset}")
     # The renderer only needs recent samples.  Keep the file bounded even if
     # a user starts many short-lived Codex sessions.
-    _atomic_write(HISTORY_FILE, "\n".join(existing[-2000:]) + "\n")
+    _atomic_write(HISTORY_FILE, "\n".join(existing[-HISTORY_KEEP:]) + "\n")
 
 
 def _append_week_history(observed_at: int, percent: str, reset: str) -> list[tuple[int, int, int]]:
