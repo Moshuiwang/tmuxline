@@ -71,4 +71,9 @@ try: m._load_access_token(m.Path(work, "missing.json")); got = "no error"
 except m.ProviderError: got = "ProviderError"
 chk(got, "ProviderError", "auth.json 缺失")
 chk("wangzp" in open(os.path.join(ROOT, "codex", "tmux-codex-quota-refresh.py")).read().split('"""', 2)[2], False, "脚本正文不写死用户名")
+# 5h 历史只留最近 HISTORY_KEEP 行(渲染器每 2 秒通读一遍)
+for k in range(m.HISTORY_KEEP + 5):
+    m._append_history(R + k, "1", str(R + 18000))
+kept = m.HISTORY_FILE.read_text().splitlines()
+chk((len(kept), kept[-1].split()[0]), (30, str(R + 34)), "5h 历史只留最近 30 行")
 sys.exit(fail)
