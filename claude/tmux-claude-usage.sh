@@ -22,7 +22,7 @@
 #     b. 最近燃速外推:已用 + 燃速 × 剩余时间(燃速由轮询器算好写在数据文件里,跨周重置也连续)。
 #     预测 > WEEK_PRED_SHOW% 才显示箭头和预测,否则只显示已用%(2026-12-12 起)。
 #     取较高者的用意:停一天不会塌成「没风险」(回落到周平均),猛干一天当天就能报出来。上限 999。
-#     重置时刻只在已用 ≥ WEEK_RESET_SHOW% 或有预测箭头时显示(2026-12-12 起),按 UTC(本机时区)显示 `周四 07:00`;
+#     重置时刻一直显示(2026-12-12 试过按需显示,使用者习惯随时看到,当天改回),按 UTC(本机时区)显示 `周四 07:00`;
 #     相邻周桶重置相差 ≤ SAME_RESET 秒视为同一窗口,只显示一次;不显示距重置倒计时。
 #     AGY 的 `3p`(Claude&GPT)与 `Ar`(Argon)常显;`Gm`(普通 Gemini Flash/Pro)在已用 ≥ AGY_GM_SHOW%(默认 5%)或前两者缺失时才显。
 #   5h 平时隐藏:按最近 RATE_WIN 秒的燃速外推到重置时刻,预测 ≥ H5_SHOW_PRED 或已用 ≥ H5_SHOW_USED 才出现;
@@ -89,7 +89,6 @@ RATE_MIN_SPAN=600  # 至少跨 10 分钟的两个采样才算速度
 H5_SHOW_PRED=90; H5_SHOW_USED=80; H5_KEEP_PRED=80; H5_KEEP_SECS=900
 WEEK_PRED_SHOW=100 # 7d 预测 > 100%(到重置前会不够用)才显示 `→ 预测%`
 AGY_H5_RESET_USED=50 # AGY 5h 已用 > 50% 才带距重置时长
-WEEK_RESET_SHOW=80 # Claude / Codex 周桶已用 ≥ 80% 或出现预测箭头才带重置时刻
 STALE_DIM=1800     # 数据超过 30 分钟没更新:照常显示但整段变灰
 CODEX_H5_QUIET=1800 # Codex 5h 窗口开始 30 分钟内不按预测触发(开头一次跳变会被外推成几百%)
 CODEX_RESET_USED=50 # Codex 5h 已用 > 50% 且预测 ≥ 100% 才带距重置时长
@@ -213,14 +212,12 @@ set_layout() { # $1=排版档 → G=标签与数字间隔 ARW=箭头 PW=有预�
   esac
 }
 set_layout 1
-# 写出 wreset:这一项是否值得带重置时刻(已用 ≥ WEEK_RESET_SHOW 或有预测箭头),合并显示时由调用方判断
-wseg() { # $1=标签 $2=已用% $3=重置 $4=1 需要时附带重置时刻 $5=24h燃速 $6=上周终值 $7=nopred 不显示预测
+wseg() { # $1=标签 $2=已用% $3=重置 $4=1 附带重置时刻 $5=24h燃速 $6=上周终值 $7=nopred 不显示预测
   pct_col "$2"; out+="#[fg=${col},bg=${C_BG}] $1$G$2"
   pred=""; [ "$7" = nopred ] || week_pred "$2" "$3" "${5:--}" "${6:--}"
-  wreset=0; [ "$2" -ge "$WEEK_RESET_SHOW" ] && wreset=1
-  if [ -n "$pred" ] && [ "$pred" -gt "$WEEK_PRED_SHOW" ]; then wreset=1; pred_col "$pred"; out+="${PW}#[fg=${col}]${ARW}${pred}%"; else out+="%"; fi
+  if [ -n "$pred" ] && [ "$pred" -gt "$WEEK_PRED_SHOW" ]; then pred_col "$pred"; out+="${PW}#[fg=${col}]${ARW}${pred}%"; else out+="%"; fi
   # 重置时刻前的间隔与项间距一致(宽松两格):第 1 行 `74%  周四 09:03` 与第 2 行 `F 15%  周六 18:00` 才能上下对齐
-  if [ "$4" = 1 ] && [ "$wreset" = 1 ] && [ "$NORESET" = 0 ]; then fmt_reset "$3"; out+="$TL#[fg=${C_DIM}] ${reset_txt}"; fi
+  if [ "$4" = 1 ] && [ "$NORESET" = 0 ]; then fmt_reset "$3"; out+="$TL#[fg=${C_DIM}] ${reset_txt}"; fi
   out+="$TL"
 }
 end_block() { [ -n "$out" ] && [ -z "$TL" ] && out+="#[bg=${C_BG}] "; }
@@ -276,9 +273,9 @@ fbok=0; [ "$fbp" != - ] && [ "$fbr" != - ] && fbok=1
 same=0
 if [ "$d7ok" = 1 ] && [ "$fbok" = 1 ]; then diff=$((d7r - fbr)); [ "${diff#-}" -le "$SAME_RESET" ] && same=1; fi
 if [ "$same" = 1 ]; then
-  wseg 7d "$d7p" "$d7r" 0 "$d7k" "$d7l"; d7need=$wreset
+  wseg 7d "$d7p" "$d7r" 0 "$d7k" "$d7l"
   wseg F "$fbp" "$fbr" 0 "$fbk" "$fbl" nopred
-  [ "$NORESET" = 0 ] && [ $((d7need + wreset)) -gt 0 ] && { fmt_reset "$d7r"; out+="#[fg=${C_DIM},bg=${C_BG}] ${reset_txt}$TL"; }
+  [ "$NORESET" = 0 ] && { fmt_reset "$d7r"; out+="#[fg=${C_DIM},bg=${C_BG}] ${reset_txt}$TL"; }
 else
   [ "$d7ok" = 1 ] && wseg 7d "$d7p" "$d7r" 1 "$d7k" "$d7l"
   [ "$fbok" = 1 ] && wseg F "$fbp" "$fbr" 1 "$fbk" "$fbl" nopred
