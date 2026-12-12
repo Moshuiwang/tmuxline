@@ -5,7 +5,7 @@ fail=0; D=$W/cd; C=$W/cx; A=$W/ag; mkdir -p "$D" "$C" "$A"
 run() { TMUX_CLAUDE_DIR=$D TMUX_CODEX_STATE_DIR=$C TMUX_AGY_STATE_DIR=$A TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" "$1" | sed 's/#\[[^]]*\]//g; s/  */ /g; s/^ *//; s/ *$//'; }
 chk() { if [ "$1" = "$2" ]; then echo "ok   $3 → $1"; else echo "FAIL $3: got '$1' want '$2'"; fail=1; fi; }
 WEEK=604800; R=1790233200   # 周四 07:00 UTC
-# 1 周初 2 小时(<5%),无燃速无上周 → 不显示预测(与改前一致)
+# 1 周初 2 小时(<1 天),无燃速无上周 → 不显示预测(与改前一致)
 NOW=$((R-WEEK+7200)); echo "$NOW 8 $((NOW+3600)) 4 $R 3 $R - - - -" > $D/tmux-claude-usage-api.dat
 chk "$(run claude)" "7d 4% F 3%" "周初无数据不预测"
 # 2 周初 2 小时,有上周终值 110 → 4+110*0.988≈113
@@ -34,6 +34,11 @@ chk "$(run codex)" "7d 2% → 121% 周四 07:00" "codex 周初上周终值"
 # 8 codex 旧五列
 echo "$NOW - - 2 $R" > $C/tmux-codex-usage.dat
 chk "$(run codex)" "7d 2%" "codex 旧五列兼容"
+# 8a 过满 1 天才按平均节奏预测:差 1 秒不预测,满 1 天 20×7=140
+NOW=$((R-WEEK+86399)); echo "$NOW - - 20 $R - 0" > $C/tmux-codex-usage.dat
+chk "$(run codex)" "7d 20%" "周窗口差 1 秒满 1 天:不按平均节奏预测"
+NOW=$((R-WEEK+86400)); echo "$NOW - - 20 $R - 0" > $C/tmux-codex-usage.dat
+chk "$(run codex)" "7d 20% → 140% 周四 07:00" "周窗口满 1 天:按平均节奏预测"
 # 8b codex 5h:平时隐藏;已用>50% 且预测≥100% 带距重置时长;预测 90~99 或已用≤50% 不带
 NOW=$((R-WEEK/2)); H5R=$((NOW+3600))
 cx5() { rm -f $C/tmux-codex-usage-5h.state; printf '%s %s %s\n%s %s %s\n' $((NOW-1800)) "$1" $H5R $NOW "$2" $H5R > $C/tmux-codex-usage-5h.hist
