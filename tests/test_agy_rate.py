@@ -112,6 +112,19 @@ chk(m._week_rate(p3_series, now, "34", str(R)), ("168", "-"), "3p 24h 燃速 1%/
 chk(m._week_rate(ar_series, now, "17", str(R + 10)), ("84", "-"), "Ar 24h 燃速 0.5%/h -> 84%/周")
 chk(m._week_rate(gm_series, now, "0", str(R + 3600)), ("0", "-"), "Gm 24h 燃速 0")
 
+# 2b. 没用过的桶不带 reset_time(2026-12-11 真实故障):不能让整次刷新作废;坏桶只丢自己
+d = json.loads(sample_stdout)
+g3p = d["command"]["data"]["groups"][1]["buckets"]
+g3p[1] = {"id": "3p-5h", "window": "5h", "remaining_fraction": 1}
+g3p.append({"id": "broken", "window": "5h"})
+m._fetch_agy_usage = lambda timeout=0: m._parse_usage_stdout(json.dumps(d))
+m.time.time = lambda: 1794390000
+chk(m.main(), 0, "缺 reset_time 仍刷新成功")
+cache = m.CACHE_FILE.read_text().split()
+chk((cache[1], cache[3], cache[5], cache[7]), ("1", "50", "18", "0"), "缓存含其余桶")
+d["command"]["data"]["groups"][0]["buckets"][1].pop("reset_time")
+chk((m.main(), m.CACHE_FILE.read_text().split()[2]), (0, "-"), "5h 全无重置时刻写 -")
+
 # 3. 异常输入拒绝
 for bad, label in (("", "空文本"), ("{}", "无 groups"), ('{"command":{"data":{"groups":[]}}}', "空 groups")):
     try:
