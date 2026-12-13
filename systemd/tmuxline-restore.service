@@ -1,0 +1,12 @@
+[Unit]
+Description=tmuxline: rebuild tmux windows and resume Claude sessions after boot
+Before=tmuxline-snapshot.timer
+
+[Service]
+Type=oneshot
+# 优先用 ~/.local/bin 里的 tmux(cote 自编 3.8),与交互登录时一致;版本不符时客户端连不上服务端
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/tmuxline-restore
+
+[Install]
+WantedBy=default.target

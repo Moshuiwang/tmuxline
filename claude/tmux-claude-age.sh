@@ -80,10 +80,13 @@ fi
 # 把最老那个子进程的运行时长写进 @run_age(分钟粒度),标签第 2 行显示 ▶ 时长;没有子进程则清掉。
 # 2026-09-18 修正:「没跑 claude / codex / agy」按进程树判断,不只看状态——否则 hooks 还没写状态的分屏(刚启动、resume 后
 # 没提交、hooks 未批准)会把 agent 进程自己的存活时间当「▶ 运行时长」显示出来,误导。
+# 2026-12-13 cote:常驻监控程序(btop、htop 等)一直在跑,计时没有意义还撑宽标签,不算子进程;名单可用 TMUXLINE_RUN_IGNORE 覆盖。
+RUN_IGNORE=" ${TMUXLINE_RUN_IGNORE:-btop htop top top-procs watch glances} "
 declare -A run_child_et
-while read -r pid pp et; do
+while read -r pid pp et comm; do
+  [[ $RUN_IGNORE == *" $comm "* ]] && continue
   cur=${run_child_et[$pp]:-0}; [ "$et" -gt "$cur" ] 2>/dev/null && run_child_et[$pp]=$et
-done < <(ps -eo pid=,ppid=,etimes= 2>/dev/null)
+done < <(ps -eo pid=,ppid=,etimes=,comm= 2>/dev/null)
 fmt_run() { local s=$1; if [ "$s" -ge 3600 ]; then printf '%dh%02dm' $((s/3600)) $((s%3600/60)); elif [ "$s" -ge 60 ]; then printf '%dm' $((s/60)); else printf '<1m'; fi; }
 
 any_busy=0; blink_cur=""; up_cur=""
