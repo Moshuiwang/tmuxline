@@ -15,7 +15,7 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | `claude/tmux-claude-usage-poll.sh` | `~/.claude/` | Claude 额度轮询器:拉官方用量接口,写 `*-api.dat` 与 `*-7d.hist`,算 24h 燃速 |
 | `claude/tmux-claude-usage-rate.sh` | `~/.claude/` | 周燃速 / 上周终值计算函数(轮询器引用) |
 | `claude/tmux-usage-compact.sh` | `~/.claude/` | 窄屏用的紧凑额度段 `C95 A50 X47`;AGY(A)与 Fable(F)只显示已用较高的一个 |
-| `claude/tmux-claude-age.sh` | `~/.claude/` | 状态持续时长、闪烁开关(`●/○`、`◆/◇`、`▲/△`)、残留清理;优先用服务端自己的 tmux 可执行文件,PATH 里版本不符也照常工作 |
+| `claude/tmux-claude-age.sh` | `~/.claude/` | 「▶ 运行时长」不计常驻监控程序(btop、htop、top、top-procs、watch、glances,可用 `TMUXLINE_RUN_IGNORE` 覆盖);状态持续时长、闪烁开关(`●/○`、`◆/◇`、`▲/△`)、残留清理;优先用服务端自己的 tmux 可执行文件,PATH 里版本不符也照常工作 |
 | `claude/tmux-sysload.sh` | `~/.claude/` | 会话徽标下面的整机 CPU / 内存占用 `C23% M61%`(宽屏;超 80% 黄、超 90% 红) |
 | `claude/tmux-claude-hook.sh` | `~/.claude/` | Claude Code hooks 调用,写分屏变量 `@claude_state` |
 | `claude/statusline-command.sh` | `~/.claude/` | Claude Code 自己的底部状态行(模型 / 思考深度 / 上下文占比 / 路径);显示的主机名可用 `~/.claude/statusline-host`(一行,不入库)固定,如 biai 写 `aws-ie-01` |
@@ -27,6 +27,10 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | `agy/tmux-agy-hook.sh` | `~/.gemini/` | 写分屏变量 `@agy_state`(三角形 `▲/△`),满足 agy stdout JSON 契约 |
 | `agy/tmux-agy-quota-refresh.py` | `~/.gemini/` | AGY 额度刷新:无头调 `agy -p /usage --output-format json`(零 token 消耗),解析 `3p` / `Ar` / `Gm` 周桶与 `5h` 桶,写缓存与 `*-7d.hist`,同算法算燃速 |
 | `agy/statusline-command.sh` | `~/.gemini/` | Antigravity CLI 自己的底部状态行(与 Claude 同款:模型 / 思考等级 / 上下文占比 / 批准模式 / 路径);在 `agy` 中执行 `/statusline ~/.gemini/statusline-command.sh` 启用 |
+| `tmux/tmuxline-snapshot.sh` | `~/.local/bin/tmuxline-snapshot` | 断电恢复·存档:每分钟记下 tmux 会话、窗口名与顺序、分屏布局、目录,以及每个分屏里 Claude 的会话号和白名单监控程序(btop、htop、top-procs,含参数),写 `~/.local/state/tmuxline/snapshot.tsv`(上一份留作 `snapshot.prev.tsv`);tmux 没在运行时不写,断电后不会被空记录覆盖 |
+| `tmux/tmuxline-restore.sh` | `~/.local/bin/tmuxline-restore` | 断电恢复·重建:按存档重建会话与窗口,原 Claude 分屏执行 `claude --resume <会话号>`(恢复后停在等待输入),原监控分屏重新启动该程序;同名会话已存在则跳过 |
+| `tmux/top-procs.sh` | `~/.local/bin/top-procs` | 占用最高的几个进程(近 1 秒实时占用),原位刷新不闪,行数随分屏高度变;配合只看 CPU 的 btop 用 |
+| `systemd/tmuxline-*.service/.timer` | `~/.config/systemd/user/` | 存档定时器(开机 3 分钟后起每分钟一次)与开机恢复任务;需要用户级服务常驻(`loginctl enable-linger`),**按机器单独启用**,见下文 |
 | `tests/` | — | `tests/run.sh` 跑全部测试(bash 燃速函数 / 渲染器 / CPU 内存段 / PATH 里 tmux 与服务端版本不符 / codex & agy 侧 python),不碰真实数据 |
 
 运行期数据(`*.dat` / `*.hist` / `*.state` / `*.last` / `*.lock`)与每台机器自己的 `~/.claude/statusline-host`、`~/.claude/tmux-session-name` 留在原位,不入库。
@@ -42,6 +46,22 @@ git clone https://github.com/Moshuiwang/tmuxline ~/project/tmuxline
 另需:
 - `~/.claude/settings.json` 合并 `claude/settings-hooks.snippet.json` 的 `hooks` 与 `statusLine` 段;
 - `jq`、`curl`、`flock`、Python 3.12+(`tmux-claude-age.sh` 等只用 bash);仓库外没有其他依赖(2026-09-17 起 Codex 刷新不再引用本机 `~/ai-usage-widget`)。
+
+## 断电重启后恢复 tmux 与 Claude(2026-12-13 起,cote 已启用)
+
+启用(每台机器单独决定,`install.sh` 只建链接不启用):
+
+```bash
+loginctl show-user "$USER" -p Linger                 # 须为 yes,否则开机时用户级服务不运行
+systemctl --user daemon-reload
+systemctl --user enable --now tmuxline-snapshot.timer
+systemctl --user enable tmuxline-restore.service      # 不要 --now:当前 tmux 在运行时它只会跳过
+```
+
+- 开机时恢复任务先跑,存档定时器 3 分钟后才开始;两者共用一把锁,恢复中不会被存档打断。
+- tmux 服务端放在独立的 `tmuxline-server-*.scope` 里,恢复任务结束不会带走它。
+- 恢复 Claude 与白名单监控程序(`TMUXLINE_RESTORE_PROGS`,缺省 `btop htop top-procs`);Codex、agy 和其他程序所在的分屏恢复成原目录下的 shell。最多丢最近 1 分钟内的窗口变动。
+- 停用:`systemctl --user disable --now tmuxline-snapshot.timer tmuxline-restore.service`。存档在 `~/.local/state/tmuxline/`,可直接删。
 
 ## 额度预测规则(2026-09-17 起)
 

@@ -1,0 +1,65 @@
+#!/bin/bash
+# 记录 tmux 现场,供断电重启后 tmuxline-restore 恢复(2026-12-13 cote 加)。
+# 每分钟由 tmuxline-snapshot.timer 调用;只读 tmux 与 Claude 会话记录,不改任何东西。
+# 每个分屏一行(制表符分隔):会话 窗口序号 窗口名 窗口布局 分屏序号 目录 Claude会话号 监控程序命令(没有为 -)
+# 监控程序只记白名单里的(TMUXLINE_RESTORE_PROGS,缺省 btop htop top-procs),参数只保留安全字符。
+# tmux 没在运行、没有分屏或恢复正在进行时不写,保留上一次的记录(断电后不会被空记录覆盖)。
+# 可用环境变量改位置(测试用):TMUXLINE_STATE_DIR、TMUXLINE_CLAUDE_SESSIONS、TMUXLINE_SOCKET。
+set -u
+STATE=${TMUXLINE_STATE_DIR:-$HOME/.local/state/tmuxline}
+SESS=${TMUXLINE_CLAUDE_SESSIONS:-$HOME/.claude/sessions}
+T=(tmux); [ -n "${TMUXLINE_SOCKET:-}" ] && T=(tmux -L "$TMUXLINE_SOCKET")
+ALLOW=" ${TMUXLINE_RESTORE_PROGS:-btop htop top-procs} "
+
+# 分屏 shell 下正在跑的白名单程序 → 重启用的命令;脚本经解释器运行时取脚本名
+prog_cmd() {
+  local a; a=$(ps -o args= --ppid "$1" 2>/dev/null | head -n1)
+  [ -n "$a" ] || { echo -; return; }
+  set -f; set -- $a; set +f
+  case "${1##*/}" in bash|sh|dash) [ $# -ge 2 ] && shift ;; esac
+  local prog=${1##*/}; shift
+  [[ $ALLOW == *" $prog "* ]] || { echo -; return; }
+  local args="$*"
+  [[ $args =~ ^[A-Za-z0-9\ ._=/:-]*$ ]] || args=
+  echo "$prog${args:+ $args}"
+}
+mkdir -p "$STATE"
+exec 9>"$STATE/lock"
+flock -n 9 || exit 0
+
+panes=$("${T[@]}" list-panes -a -F '#{session_name}	#{window_index}	#{window_name}	#{window_layout}	#{pane_index}	#{pane_pid}	#{pane_current_path}' 2>/dev/null) || exit 0
+[ -n "$panes" ] || exit 0
+
+# 正在运行的交互式 Claude:进程号 → 会话号 / 目录
+declare -A cid ccwd
+for f in "$SESS"/*.json; do
+  [ -e "$f" ] || continue
+  IFS=$'\t' read -r pid sid cwd < <(jq -r 'select(.kind == "interactive" and .sessionId != null) | [.pid, .sessionId, .cwd] | @tsv' "$f" 2>/dev/null) || continue
+  [ -n "${pid:-}" ] && [ -d "/proc/$pid" ] || continue
+  cid[$pid]=$sid; ccwd[$pid]=$cwd
+done
+
+# 某个 Claude 进程沿父进程链能走到分屏的 shell,就算属于这个分屏
+declare -A pane_sid pane_cwd
+for pid in "${!cid[@]}"; do
+  p=$pid
+  for _ in 1 2 3 4 5 6 7 8; do
+    st=$(cat "/proc/$p/stat" 2>/dev/null) || break
+    read -r _ pp _ <<< "${st##*) }"
+    [ -n "$pp" ] && [ "$pp" -gt 1 ] || break
+    pane_sid[$pp]=${cid[$pid]}; pane_cwd[$pp]=${ccwd[$pid]}
+    p=$pp
+  done
+done
+
+tmp="$STATE/snapshot.tsv.tmp"
+: > "$tmp"
+while IFS=$'\t' read -r s wi wn wl pi ppid cwd; do
+  sid=${pane_sid[$ppid]:--}; cmd=-
+  if [ "$sid" != - ]; then cwd=${pane_cwd[$ppid]}; else cmd=$(prog_cmd "$ppid"); fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$wi" "$wn" "$wl" "$pi" "$cwd" "$sid" "$cmd" >> "$tmp"
+done <<< "$panes"
+[ -s "$tmp" ] || { rm -f "$tmp"; exit 0; }
+cmp -s "$tmp" "$STATE/snapshot.tsv" && { rm -f "$tmp"; exit 0; }
+[ -e "$STATE/snapshot.tsv" ] && cp -p "$STATE/snapshot.tsv" "$STATE/snapshot.prev.tsv"
+mv "$tmp" "$STATE/snapshot.tsv"
