@@ -13,16 +13,17 @@ T=(tmux); [ -n "${TMUXLINE_SOCKET:-}" ] && T=(tmux -L "$TMUXLINE_SOCKET")
 log() { echo "tmuxline-restore: $*"; }
 [ -s "$SNAP" ] || { log "没有记录 $SNAP,跳过"; exit 0; }
 mkdir -p "$STATE"
-exec 9>"$STATE/lock"
+exec 9>"$STATE/run.lock"   # 2026-12-14 由 lock 改名:12-14 开机拉起的 tmux 服务端还占着旧 lock
 flock -w 30 9 || { log "拿不到锁,跳过"; exit 1; }
 
+# 2026-12-14:建会话时关掉锁的文件描述符 9——否则新起的 tmux 服务端继承它、一直占着锁,之后快照全部跳过(cote 实测)。
 # systemd 下第一次启动 tmux 服务端时放进独立 scope,恢复任务结束或被停止都不会带走 tmux
 first_tmux=("${T[@]}")
 if [ -n "${INVOCATION_ID:-}" ] && command -v systemd-run >/dev/null && ! "${T[@]}" list-sessions >/dev/null 2>&1; then
   first_tmux=(systemd-run --user --scope --quiet --collect --unit="tmuxline-server-$(date +%s)" "${T[@]}")
 fi
 
-declare -A skip made winid
+declare -A skip made winid lastpane
 cur_win=
 while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd; do
   [ -n "$s" ] || continue
@@ -34,14 +35,17 @@ while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd; do
   key="$s:$wi"
   if [ -z "${winid[$key]:-}" ]; then
     if [ -z "${made[$s]:-}" ]; then
-      out=$("${first_tmux[@]}" new-session -d -P -F '#{window_id} #{pane_id}' -s "$s" -n "$wn" -c "$cwd" -x 200 -y 50) || { log "建会话 $s 失败"; skip[$s]=1; continue; }
+      out=$("${first_tmux[@]}" new-session -d -P -F '#{window_id} #{pane_id}' -s "$s" -n "$wn" -c "$cwd" -x 200 -y 50 9>&-) || { log "建会话 $s 失败"; skip[$s]=1; continue; }
       first_tmux=("${T[@]}"); made[$s]=1
     else
       out=$("${T[@]}" new-window -d -P -F '#{window_id} #{pane_id}' -t "=$s:" -n "$wn" -c "$cwd") || { log "建窗口 $s/$wn 失败"; continue; }
     fi
-    winid[$key]=${out% *}; pane=${out#* }
+    winid[$key]=${out% *}; pane=${out#* }; lastpane[$key]=$pane
   else
-    pane=$("${T[@]}" split-window -d -P -F '#{pane_id}' -t "${winid[$key]}" -c "$cwd") || { log "分屏 $s/$wn 失败"; continue; }
+    # 从上一个新建的分屏往后切:新分屏排在它后面,编号顺序与记录一致;
+    # 从窗口(当前分屏)切会插在第 1 个后面,顺序倒过来,select-layout 后程序跑到别的格子里(2026-12-14 cote 上下两个 btop 对调)
+    pane=$("${T[@]}" split-window -d -P -F '#{pane_id}' -t "${lastpane[$key]}" -c "$cwd") || { log "分屏 $s/$wn 失败"; continue; }
+    lastpane[$key]=$pane
     "${T[@]}" select-layout -t "${winid[$key]}" "$wl" 2>/dev/null || true
   fi
   if [ "$sid" != - ] && [ -n "$sid" ]; then

@@ -82,11 +82,16 @@ fi
 # 没提交、hooks 未批准)会把 agent 进程自己的存活时间当「▶ 运行时长」显示出来,误导。
 # 2026-12-13 cote:常驻监控程序(btop、htop 等)一直在跑,计时没有意义还撑宽标签,不算子进程;名单可用 TMUXLINE_RUN_IGNORE 覆盖。
 RUN_IGNORE=" ${TMUXLINE_RUN_IGNORE:-btop htop top top-procs watch glances} "
-declare -A run_child_et
-while read -r pid pp et comm; do
+# 2026-12-14:监控程序直接作为分屏进程时(如 respawn-pane top-procs),它每秒起的 top / awk 等短命子进程也不算,否则标签偶尔闪出 ▶。
+declare -A run_child_et run_ign
+mapfile -t run_ps < <(ps -eo pid=,ppid=,etimes=,comm= 2>/dev/null)
+for l in "${run_ps[@]}"; do read -r pid _ _ comm <<< "$l"; [[ $RUN_IGNORE == *" $comm "* ]] && run_ign[$pid]=1; done
+for l in "${run_ps[@]}"; do
+  read -r pid pp et comm <<< "$l"
   [[ $RUN_IGNORE == *" $comm "* ]] && continue
+  [ -n "${run_ign[$pp]}" ] && continue
   cur=${run_child_et[$pp]:-0}; [ "$et" -gt "$cur" ] 2>/dev/null && run_child_et[$pp]=$et
-done < <(ps -eo pid=,ppid=,etimes=,comm= 2>/dev/null)
+done
 fmt_run() { local s=$1; if [ "$s" -ge 3600 ]; then printf '%dh%02dm' $((s/3600)) $((s%3600/60)); elif [ "$s" -ge 60 ]; then printf '%dm' $((s/60)); else printf '<1m'; fi; }
 
 any_busy=0; blink_cur=""; up_cur=""
