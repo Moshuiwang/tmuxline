@@ -15,7 +15,7 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | `claude/tmux-claude-usage-poll.sh` | `~/.claude/` | Claude 额度轮询器:拉官方用量接口,写 `*-api.dat` 与 `*-7d.hist`,算 24h 燃速 |
 | `claude/tmux-claude-usage-rate.sh` | `~/.claude/` | 周燃速 / 上周终值计算函数(轮询器引用) |
 | `claude/tmux-usage-compact.sh` | `~/.claude/` | 窄屏用的紧凑额度段 `C95 A50 X47`;AGY(A)与 Fable(F)只显示已用较高的一个 |
-| `claude/tmux-claude-age.sh` | `~/.claude/` | 「▶ 运行时长」不计常驻监控程序(btop、htop、top、top-procs、watch、glances,可用 `TMUXLINE_RUN_IGNORE` 覆盖);状态持续时长、闪烁开关(`●/○`、`◆/◇`、`▲/△`)、残留清理;优先用服务端自己的 tmux 可执行文件,PATH 里版本不符也照常工作 |
+| `claude/tmux-claude-age.sh` | `~/.claude/` | 「▶ 运行时长」不计常驻监控程序及其子进程(btop、htop、top、top-procs、watch、glances,可用 `TMUXLINE_RUN_IGNORE` 覆盖);状态持续时长、闪烁开关(`●/○`、`◆/◇`、`▲/△`)、残留清理;优先用服务端自己的 tmux 可执行文件,PATH 里版本不符也照常工作 |
 | `claude/tmux-sysload.sh` | `~/.claude/` | 会话徽标下面的整机 CPU / 内存占用 `C23% M61%`(宽屏;超 80% 黄、超 90% 红) |
 | `claude/tmux-claude-hook.sh` | `~/.claude/` | Claude Code hooks 调用,写分屏变量 `@claude_state` |
 | `claude/statusline-command.sh` | `~/.claude/` | Claude Code 自己的底部状态行(模型 / 思考深度 / 上下文占比 / 路径);显示的主机名可用 `~/.claude/statusline-host`(一行,不入库)固定,如 biai 写 `aws-ie-01` |
@@ -29,7 +29,7 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | `agy/statusline-command.sh` | `~/.gemini/` | Antigravity CLI 自己的底部状态行(与 Claude 同款:模型 / 思考等级 / 上下文占比 / 批准模式 / 路径);在 `agy` 中执行 `/statusline ~/.gemini/statusline-command.sh` 启用 |
 | `tmux/tmuxline-snapshot.sh` | `~/.local/bin/tmuxline-snapshot` | 断电恢复·存档:每分钟记下 tmux 会话、窗口名与顺序、分屏布局、目录,以及每个分屏里 Claude 的会话号和白名单监控程序(btop、htop、top-procs,含参数),写 `~/.local/state/tmuxline/snapshot.tsv`(上一份留作 `snapshot.prev.tsv`);tmux 没在运行时不写,断电后不会被空记录覆盖 |
 | `tmux/tmuxline-restore.sh` | `~/.local/bin/tmuxline-restore` | 断电恢复·重建:按存档重建会话与窗口,原 Claude 分屏执行 `claude --resume <会话号>`(恢复后停在等待输入),原监控分屏重新启动该程序;同名会话已存在则跳过 |
-| `tmux/top-procs.sh` | `~/.local/bin/top-procs` | 占用最高的几个进程(近 1 秒实时占用),原位刷新不闪,行数随分屏高度变;配合只看 CPU 的 btop 用 |
+| `tmux/top-procs.sh` | `~/.local/bin/top-procs` | 占用最高的几项(近 1 秒实时占用),同一程序在同一项目目录下的多个进程合并成一行(显示个数与合计),原位刷新不闪,行数随分屏高度变;配合只看 CPU 的 btop 用 |
 | `systemd/tmuxline-*.service/.timer` | `~/.config/systemd/user/` | 存档定时器(开机 3 分钟后起每分钟一次)与开机恢复任务;需要用户级服务常驻(`loginctl enable-linger`),**按机器单独启用**,见下文 |
 | `tests/` | — | `tests/run.sh` 跑全部测试(bash 燃速函数 / 渲染器 / CPU 内存段 / PATH 里 tmux 与服务端版本不符 / codex & agy 侧 python),不碰真实数据 |
 

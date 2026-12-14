@@ -1,6 +1,7 @@
 [Unit]
 Description=tmuxline: rebuild tmux windows and resume Claude sessions after boot
-Before=tmuxline-snapshot.timer
+# 不写 Before=tmuxline-snapshot.timer:与 timers.target → basic.target 的默认顺序成环,systemd 会丢掉定时器(2026-12-14 cote 实测)。
+# 定时器开机 3 分钟后才第一次跑,恢复早已结束;两者还共用一把锁。
 
 [Service]
 Type=oneshot

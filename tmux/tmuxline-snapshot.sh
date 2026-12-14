@@ -24,7 +24,7 @@ prog_cmd() {
   echo "$prog${args:+ $args}"
 }
 mkdir -p "$STATE"
-exec 9>"$STATE/lock"
+exec 9>"$STATE/run.lock"   # 2026-12-14 由 lock 改名:12-14 开机拉起的 tmux 服务端还占着旧 lock
 flock -n 9 || exit 0
 
 panes=$("${T[@]}" list-panes -a -F '#{session_name}	#{window_index}	#{window_name}	#{window_layout}	#{pane_index}	#{pane_pid}	#{pane_current_path}' 2>/dev/null) || exit 0

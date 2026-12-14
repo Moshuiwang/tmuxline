@@ -16,6 +16,7 @@ $T new-window -d -t Cote: -n work -c "$TMP/b" 'sleep 300'
 $T split-window -d -t Cote:work -c "$TMP/a" 'sleep 300'
 $T new-window -d -t Cote: -n mon -c "$TMP/b" "bash -c 'sleep 301; true'"
 $T split-window -d -t Cote:mon -c "$TMP/b" "bash -c 'tail -f /dev/null; true'"
+$T split-window -d -t Cote:mon.1 -c "$TMP/b" "bash -c 'sleep 302; true'"
 sleep 0.3
 for _ in $(seq 20); do [ -s "$TMP/pid" ] && break; sleep 0.1; done
 printf '{"pid":%s,"sessionId":"sid-123","cwd":"%s","kind":"interactive"}\n' "$(cat "$TMP/pid")" "$TMP/a" > "$TMP/sessions/1.json"
@@ -23,7 +24,7 @@ printf '{"pid":999999,"sessionId":"dead","cwd":"/","kind":"interactive"}\n' > "$
 
 bash "$ROOT/tmux/tmuxline-snapshot.sh"
 snap=$(cut -f1,3,5,6,7,8 "$TMP/state/snapshot.tsv" | tr '\t' ' ' | tr '\n' '|')
-chk "$snap" "Cote ops 0 $TMP/a sid-123 -|Cote work 0 $TMP/b - -|Cote work 1 $TMP/a - -|Cote mon 0 $TMP/b - sleep 301|Cote mon 1 $TMP/b - -|" "存档:窗口、分屏、目录、Claude 会话号、白名单程序;已退出的 Claude 与白名单外程序不记"
+chk "$snap" "Cote ops 0 $TMP/a sid-123 -|Cote work 0 $TMP/b - -|Cote work 1 $TMP/a - -|Cote mon 0 $TMP/b - sleep 301|Cote mon 1 $TMP/b - -|Cote mon 2 $TMP/b - sleep 302|" "存档:窗口、分屏、目录、Claude 会话号、白名单程序;已退出的 Claude 与白名单外程序不记"
 
 # 断电:服务端没了,存档不能被覆盖
 $T kill-server
@@ -42,6 +43,11 @@ $T capture-pane -p -t Cote:ops > "$TMP/pane"; chk "$(grep -c "^RESUMED --resume 
 for _ in $(seq 100); do $T display -p -t Cote:mon.0 '#{pane_current_command}' | grep -qx sleep && break; sleep 0.1; done
 chk "$($T display -p -t Cote:mon.0 '#{pane_current_command}')" "sleep" "恢复:白名单程序重新启动"
 chk "$(ps -o args= --ppid "$($T display -p -t Cote:mon.1 '#{pane_pid}')" | grep -c tail)" "0" "恢复:白名单外程序不启动"
+# 三个分屏按屏幕上从上到下的顺序,各自跑的程序要与原现场一致(恢复后的 tmux 读本机配置,分屏编号可能从 1 起,所以按位置不按编号)
+order() { $T list-panes -t Cote:mon -F '#{pane_top} #{pane_pid}' | sort -n | while read -r _ pp; do a=$(ps -o args= --ppid "$pp" | grep -o 'sleep 30[12]'); echo "${a:--}"; done | tr '\n' '|'; }
+for _ in $(seq 100); do [ "$(order)" = "sleep 301|-|sleep 302|" ] && break; sleep 0.1; done
+chk "$(order)" "sleep 301|-|sleep 302|" "恢复:三个分屏的程序各回原位(不上下对调)"
+chk "$(flock -n "$TMP/state/run.lock" echo free)" "free" "恢复后 tmux 服务端不占着锁(否则之后快照全部跳过)"
 
 # 再跑一次:会话已存在,不重复建
 bash "$ROOT/tmux/tmuxline-restore.sh" >/dev/null
