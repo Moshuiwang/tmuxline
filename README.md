@@ -16,7 +16,7 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | `claude/tmux-claude-usage-rate.sh` | `~/.claude/` | 周燃速 / 上周终值计算函数(轮询器引用) |
 | `claude/tmux-usage-compact.sh` | `~/.claude/` | 窄屏用的紧凑额度段 `C95 A50 X47`;AGY(A)与 Fable(F)只显示已用较高的一个 |
 | `claude/tmux-claude-age.sh` | `~/.claude/` | 「▶ 运行时长」不计常驻监控程序及其子进程(btop、htop、top、top-procs、watch、glances,可用 `TMUXLINE_RUN_IGNORE` 覆盖);状态持续时长、闪烁开关(`●/○`、`◆/◇`、`▲/△`)、残留清理;优先用服务端自己的 tmux 可执行文件,PATH 里版本不符也照常工作 |
-| `claude/tmux-sysload.sh` | `~/.claude/` | 会话徽标下面的整机 CPU / 内存占用 `23%  61%`(宽屏;前 CPU 后内存,不带字母、不撑满,内存起点固定;超 80% 黄、超 90% 红) |
+| `claude/tmux-sysload.sh` | `~/.claude/` | 会话徽标下面的整机 CPU / 内存占用 ` 23%  61%`(宽屏;前 CPU 后内存,不带字母,各按 100% 留 4 格右对齐,% 位置固定,共 9 格;超 80% 黄、超 90% 红) |
 | `claude/tmux-uptime.sh` | `~/.claude/` | 宽屏会话徽标里会话名右侧的整机运行时长,灰字,四舍五入到 H / D / W / M / Y(如 `16H`、`3D`) |
 | `claude/tmux-claude-hook.sh` | `~/.claude/` | Claude Code hooks 调用,写分屏变量 `@claude_state` |
 | `claude/statusline-command.sh` | `~/.claude/` | Claude Code 自己的底部状态行(模型 / 思考深度 / 上下文占比 / 路径);显示的主机名可用 `~/.claude/statusline-host`(一行,不入库)固定,如 biai 写 `aws-ie-01` |
