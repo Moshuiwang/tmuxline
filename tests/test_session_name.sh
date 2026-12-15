@@ -23,5 +23,5 @@ chk "$($T2 ls -F '#S' | LC_ALL=C sort | tr '\n' ' ')" "1 Cote " "会话名文件
 SL=$($T source-file "$ROOT/claude/tmux-status-extra.conf" 2>/dev/null; $T show -gv status-left); f=${SL//'#{e|<:#{client_width},100}'/0}
 w() { local o; o=$($T display -p -t "=$1:" "$f" | sed 's/#\[[^]]*\]//g'); echo $(( ${#o} - 3 )); }
 chk "$(w 1)" "10" "短名会话:格宽补到 10"
-chk "$(w TZ-server)" "10" "TZ-server:格宽与改前一致"
+chk "$(w TZ-server)" "13" "TZ-server:会话名 9 格 + 运行时长 4 格"
 exit $fail

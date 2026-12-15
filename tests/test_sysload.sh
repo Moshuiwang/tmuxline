@@ -11,7 +11,7 @@ mem()  { printf 'MemTotal:       %s kB\nMemFree:        1 kB\nMemAvailable:   %s
 mem 1000 390; stat 100 900
 chk "$(plain 10)" "M61%" "首次无上一次采样:只显示内存"
 stat 150 950     # 本轮 忙 50 / 共 100
-chk "$(plain 10)" "C50% M61%" "两项都显示"
+chk "$(plain 10)" "C50%  M61%" "两项都显示:撑满宽 10,M 段贴右"
 stat 155 1045    # 忙 5 / 共 100 → 两位右对齐
 chk "$(plain 9)" "C 5% M61%" "个位数右对齐、宽 9 刚好放下"
 stat 175 1065    # 忙 20 / 共 40 = 50% < 61%
