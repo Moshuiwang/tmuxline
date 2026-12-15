@@ -5,6 +5,7 @@ rc=0
 bash test_rate.sh || rc=1
 bash test_render.sh || rc=1
 bash test_sysload.sh || rc=1
+bash test_uptime.sh || rc=1
 bash test_subagent.sh || rc=1
 bash test_session_name.sh || rc=1
 bash test_tmux_path.sh || rc=1
