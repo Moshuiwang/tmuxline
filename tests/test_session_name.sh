@@ -19,9 +19,9 @@ TMUXLINE_SESSION_NAME_FILE="$TMP/name" $T2 -f "$ROOT/tmux.conf" new-session -d '
 $T2 new-session -d 'sleep 60'
 chk "$($T2 ls -F '#S' | LC_ALL=C sort | tr '\n' ' ')" "1 Cote " "会话名文件写 Cote:第一个会话叫 Cote,第二个保持数字名"
 
-# 宽屏分支下 CPU/内存格宽(@sys_w = 徽标去样式格宽 - 3)必须 >= 10,CPU 100% 时「C100% M61%」也放得下
+# 宽屏分支下 CPU/内存格宽(@sys_w = 徽标去样式格宽 - 3)必须 >= 9,「100% 100%」也放得下(2026-12-16 起固定 9 格)
 SL=$($T source-file "$ROOT/claude/tmux-status-extra.conf" 2>/dev/null; $T show -gv status-left); f=${SL//'#{e|<:#{client_width},100}'/0}
 w() { local o; o=$($T display -p -t "=$1:" "$f" | sed 's/#\[[^]]*\]//g'); echo $(( ${#o} - 3 )); }
-chk "$(w 1)" "10" "短名会话:格宽补到 10"
+chk "$(w 1)" "9" "短名会话:格宽补到 9"
 chk "$(w TZ-server)" "13" "TZ-server:会话名 9 格 + 运行时长 4 格"
 exit $fail
