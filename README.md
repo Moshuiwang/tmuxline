@@ -76,7 +76,7 @@ systemctl --user enable tmuxline-restore.service      # 不要 --now:当前 tmux
 
 ## 第二个 Codex 账号(2026-12-22 起,可选)
 
-有 `~/.codex-2/auth.json`(用 `CODEX_HOME=~/.codex-2 codex login` 登录)时,额度另写到 `~/.local/state/tmux-codex-quota-2/`,第 1 行两个账号并排显示,前面标 `①`(`~/.codex`)和 `②`(`~/.codex-2`)。没有这个目录的机器显示不变。窄屏紧凑额度只含第一个账号。
+有 `~/.codex-2/auth.json`(用 `CODEX_HOME=~/.codex-2 codex login` 登录)时,额度另写到 `~/.local/state/tmux-codex-quota-2/`,第 1 行两个账号并排显示:左 `~/.codex`,右 `~/.codex-2`。没有这个目录的机器显示不变。窄屏紧凑额度只含第一个账号。
 
 ## 修改流程
 

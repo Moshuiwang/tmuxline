@@ -48,7 +48,7 @@
 # 参数:`codex` 只输出 Codex 段,`claude` 只输出 Claude 段,`agy` 只输出 AGY 段,
 #   `top` 输出第 1 行右侧(Codex 两个账号),`bottom` 输出第 2 行右侧(AGY + Claude),不带参数全部输出(Codex → AGY → Claude)。
 #   第二个 Codex 账号(2026-12-22 起):登录目录 ~/.codex-2(命令 codex2),存在 auth.json 才轮询,数据写 ~/.local/state/tmux-codex-quota-2/。
-#     两个账号都有数据时各自前面标 ① ②(① = codex,② = codex2);只有一个账号的机器显示不变。
+#     两个账号并排、不加编号:左 = codex,右 = codex2;只有一个账号的机器显示不变。
 # 测试钩子:TMUX_CLAUDE_DIR / TMUX_CODEX_STATE_DIR(第二个账号用同名加 -2 的目录)/ TMUX_AGY_STATE_DIR 改数据目录、TMUX_CLAUDE_NOW 固定「现在」(设了就不触发轮询)。
 
 export TZ=UTC             # 按本机 UTC 时区格式化时间
@@ -383,11 +383,6 @@ render_agy() { # 进入时 out 为空,只往里写 AGY 段
   end_block
 }
 
-label_codex() { # $1=账号标记 $2=该账号的段 → out(段为空则不标)
-  out=$2
-  [ -n "$2" ] && out="#[fg=${CODEX_DIM},bg=${CODEX_BG}] $1$2"
-}
-
 join_segs() {
   local res="" s
   for s in "$@"; do
@@ -403,11 +398,7 @@ render() { # 按 ONLY 渲染,结果在 out
   out=""; render_claude; claude_out=$out
   out=""; render_codex "$CODEX_DIR";  codex_out=$out
   out=""; render_codex "$CODEX2_DIR"; codex2_out=$out
-  if [ -n "$codex2_out" ]; then
-    label_codex "①" "$codex_out";  codex_out=$out
-    label_codex "②" "$codex2_out"; codex2_out=$out
-    join_segs "$codex_out" "$codex2_out"; codex_out=$out
-  fi
+  join_segs "$codex_out" "$codex2_out"; codex_out=$out
   out=""; render_agy;    agy_out=$out
   case $ONLY in
     codex)  out=$codex_out ;;
