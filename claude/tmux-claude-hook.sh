@@ -16,6 +16,8 @@
 #   @claude_subs      在跑的子代理「id:最近活动时刻」空格分隔列表(SubagentStart 加入、SubagentStop 移出、
 #                     子代理每次调工具刷新时刻——被强杀时 SubagentStop 不一定触发,靠它判断过期)
 #   @claude_sub_mark  标签上画的标记:1 个 ✦,2~9 个 ✦²…✦⁹,更多 ✦⁹⁺;没有子代理时不设
+# 2026-12-22:只有 SubagentStart 能点亮 ✦,工具调用只给已在列表里的续时刻、不新加。查网页的 web-fetch 子代理
+#   (Claude Code 2.1.355 实测)不触发 SubagentStart / SubagentStop,以前被工具调用点亮后没人熄灭,要挂满 30 分钟;现在它不显示 ✦。
 # 超过 SUB_STALE 秒没动静的条目视为残留,由 tmux-claude-age.sh 定时调本脚本 sub-prune 清掉。
 # 并发的钩子是异步的(并行派出几个子代理时 SubagentStart 几乎同时到),读-改-写 @claude_subs 要加 flock。
 # 测试钩子:TMUX_CLAUDE_TMUX 指定 tmux 命令,TMUX_CLAUDE_NOW 固定「现在」,TMUX_CLAUDE_LOCK 指定锁文件。
@@ -33,17 +35,18 @@ SUB_STALE=1800
 LOCK=${TMUX_CLAUDE_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/tmux-claude-sub.lock}
 SUP=("" "" "²" "³" "⁴" "⁵" "⁶" "⁷" "⁸" "⁹")
 
-# sub_update <分屏> <add|del|prune> [agent_id]:在锁内重写 @claude_subs(顺带丢掉过期条目)并重算 @claude_sub_mark
+# sub_update <分屏> <add|touch|del|prune> [agent_id]:touch 只续已有条目;在锁内重写 @claude_subs(顺带丢掉过期条目)并重算 @claude_sub_mark
 sub_update() {
-  local pane=$1 op=$2 aid=$3 list out="" e ts n=0 mark
+  local pane=$1 op=$2 aid=$3 list out="" e ts n=0 mark found=0
   exec 9>>"$LOCK" && flock -w 2 9 || return
   list=$($T display-message -p -t "$pane" '#{@claude_subs}' 2>/dev/null)
   for e in $list; do
     ts=${e##*:}
-    [ "${e%:*}" = "$aid" ] && continue
+    [ "${e%:*}" = "$aid" ] && { found=1; continue; }
     [[ $ts =~ ^[0-9]+$ ]] && [ $((now - ts)) -lt "$SUB_STALE" ] || continue
     out="${out:+$out }$e"; n=$((n + 1))
   done
+  [ "$op" = touch ] && [ "$found" = 1 ] && op=add
   [ "$op" = add ] && { out="${out:+$out }$aid:$now"; n=$((n + 1)); }
   [ "$out" = "$list" ] && return
   if [ "$n" = 0 ]; then
@@ -92,11 +95,11 @@ case "$state" in
   sub-start) [ -n "$aid" ] && sub_update "$TMUX_PANE" add "$aid" ;;
   sub-stop)  [ -n "$aid" ] && sub_update "$TMUX_PANE" del "$aid" ;;
   busy|wait)
-    if [ "$state" = busy ] && [ -n "$aid" ]; then   # 子代理的工具调用:不动主圆点,只刷新它的活动时刻(一分钟内刷过就不再写)
+    if [ "$state" = busy ] && [ -n "$aid" ]; then   # 子代理的工具调用:不动主圆点,只给已点亮的续活动时刻(一分钟内刷过就不再写)
       list=$($T display-message -p -t "$TMUX_PANE" '#{@claude_subs}' 2>/dev/null)
       case " $list " in *" $aid:"*) ts=${list#*"$aid:"}; ts=${ts%% *}
         [[ $ts =~ ^[0-9]+$ ]] && [ $((now - ts)) -lt 60 ] && exit 0 ;; esac
-      sub_update "$TMUX_PANE" add "$aid"
+      sub_update "$TMUX_PANE" touch "$aid"
       exit 0
     fi
     cur=$($T display-message -p -t "$TMUX_PANE" '#{@claude_state}' 2>/dev/null)

@@ -60,4 +60,12 @@ chk "$(get @claude_sub_mark)" "✦⁹⁺" "十个以上"
 # 12 分屏里已经没有 claude 进程(这里是 sleep)→ 计时脚本连同子代理标记一起清
 TMUX_CLAUDE_TMUX="$T" TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-age.sh"
 chk "$(get @claude_subs)|$(get @claude_sub_mark)" "|" "Claude 进程没了一并清掉"
+# 13 没有 SubagentStart 的子代理(web-fetch)调工具:不点亮;不影响别的条目
+hook sub-start "$(sub d1 SubagentStart)"; hook busy "$(sub w1 PreToolUse)"
+chk "$(get @claude_subs)|$(get @claude_sub_mark)" "d1:$NOW|✦" "没发开始通知的子代理不点亮"
+# 14 工具钩子比 SubagentStop 晚到:不能把已结束的加回来;被叫回来(再次 SubagentStart)则重新点亮
+NOW=$((NOW + 100)); hook sub-stop "$(sub d1 SubagentStop)"; hook busy "$(sub d1 PreToolUse)"
+chk "$(get @claude_subs)|$(get @claude_sub_mark)" "|" "工具钩子晚到不留残影"
+hook sub-start "$(sub d1 SubagentStart)"
+chk "$(get @claude_sub_mark)" "✦" "叫回来继续干活重新点亮"
 exit $fail
