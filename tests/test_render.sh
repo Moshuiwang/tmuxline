@@ -71,12 +71,12 @@ echo "$NOW 10 $H5R 50 $R 18 $R 12 $((R+3600)) - - - - - -" > $A/tmux-agy-usage.d
 chk "$(run agy)" "3p 50% Ar 18% 周四 07:00 Gm 12% 周四 08:00" "AGY: 用量低也带重置时刻,同窗口合并"
 # 14 top 只有 Codex;bottom 拼接 AGY + Claude
 echo "$NOW - - 40 $R - -" > $C/tmux-codex-usage.dat
-chk "$(run top)" "7d 40% 周四 07:00" "top: 单账号只有 Codex、不带编号"
+chk "$(run top)" "7d 40% 周四 07:00" "top: 单账号只有 Codex"
 chk "$(run bottom)" "3p 50% Ar 18% 周四 07:00 Gm 12% 周四 08:00 7d 80% → 160% 周四 07:00" "bottom: AGY 在 Claude 前"
-# 14a 第二个 Codex 账号:两边都标编号,各读各的数据;第二个账号过期(>1 天)则回到单账号样式
+# 14a 第二个 Codex 账号:左右并排、不加编号,各读各的数据;第二个账号过期(>1 天)则回到单账号样式
 mkdir -p $C-2; echo "$NOW - - 20 $((R+3600)) - -" > $C-2/tmux-codex-usage.dat
-chk "$(run top)" "① 7d 40% 周四 07:00 ② 7d 20% 周四 08:00" "top: 两个 Codex 账号"
-mv $C/tmux-codex-usage.dat $C/x; chk "$(run top)" "② 7d 20% 周四 08:00" "top: 只有第二个账号有数据"; mv $C/x $C/tmux-codex-usage.dat
+chk "$(run top)" "7d 40% 周四 07:00 7d 20% 周四 08:00" "top: 两个 Codex 账号"
+mv $C/tmux-codex-usage.dat $C/x; chk "$(run top)" "7d 20% 周四 08:00" "top: 只有第二个账号有数据"; mv $C/x $C/tmux-codex-usage.dat
 echo "$((NOW-86401)) - - 20 $R - -" > $C-2/tmux-codex-usage.dat; chk "$(run top)" "7d 40% 周四 07:00" "top: 第二个账号过期"
 rm -rf $C-2
 # 14b AGY 5h 因燃速触发显示:已用 ≤50% 只显示百分比,>50% 才带距重置时长
