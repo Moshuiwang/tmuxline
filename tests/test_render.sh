@@ -65,27 +65,34 @@ chk "$(run claude)" "7d 80% → 160% 周四 07:00" "重置时刻抖 1 秒仍显�
 NOW=$((R-WEEK/2)); H5R=$((NOW+3600))
 echo "$NOW 100 $H5R 85 $R 90 $((R+20)) 0 $((R+3600)) - - - - - -" > $A/tmux-agy-usage.dat
 chk "$(run agy)" "5h 100% 1h0m 3p 85% Ar 90% 周四 07:00" "AGY: 5h 满额 + 3p/Ar ≥80% 合并重置 + Gm 0% 隐藏"
-# 13 AGY: <80% 不带重置时刻;Gm>=5% 显示;5h<80% 隐藏
+# 13 AGY: 重置时刻一直显示,同一窗口只显示一次;Gm>=5% 显示;5h<80% 隐藏
 rm -f $A/tmux-agy-usage-5h.state
 echo "$NOW 10 $H5R 50 $R 18 $R 12 $((R+3600)) - - - - - -" > $A/tmux-agy-usage.dat
-chk "$(run agy)" "3p 50% Ar 18% Gm 12%" "AGY: <80% 不显示重置时刻"
-# 14 top 模式拼接 AGY + Codex
+chk "$(run agy)" "3p 50% Ar 18% 周四 07:00 Gm 12% 周四 08:00" "AGY: 用量低也带重置时刻,同窗口合并"
+# 14 top 只有 Codex;bottom 拼接 AGY + Claude
 echo "$NOW - - 40 $R - -" > $C/tmux-codex-usage.dat
-chk "$(run top)" "3p 50% Ar 18% Gm 12% 7d 40% 周四 07:00" "top: 拼接 AGY 与 Codex"
+chk "$(run top)" "7d 40% 周四 07:00" "top: 单账号只有 Codex、不带编号"
+chk "$(run bottom)" "3p 50% Ar 18% 周四 07:00 Gm 12% 周四 08:00 7d 80% → 160% 周四 07:00" "bottom: AGY 在 Claude 前"
+# 14a 第二个 Codex 账号:两边都标编号,各读各的数据;第二个账号过期(>1 天)则回到单账号样式
+mkdir -p $C-2; echo "$NOW - - 20 $((R+3600)) - -" > $C-2/tmux-codex-usage.dat
+chk "$(run top)" "① 7d 40% 周四 07:00 ② 7d 20% 周四 08:00" "top: 两个 Codex 账号"
+mv $C/tmux-codex-usage.dat $C/x; chk "$(run top)" "② 7d 20% 周四 08:00" "top: 只有第二个账号有数据"; mv $C/x $C/tmux-codex-usage.dat
+echo "$((NOW-86401)) - - 20 $R - -" > $C-2/tmux-codex-usage.dat; chk "$(run top)" "7d 40% 周四 07:00" "top: 第二个账号过期"
+rm -rf $C-2
 # 14b AGY 5h 因燃速触发显示:已用 ≤50% 只显示百分比,>50% 才带距重置时长
 ag5() { rm -f $A/tmux-agy-usage-5h.state; printf '%s %s %s\n%s %s %s\n' $((NOW-1800)) "$1" $H5R $NOW "$2" $H5R > $A/tmux-agy-usage-5h.hist
   echo "$NOW $2 $H5R 50 $R - - - - - - - - - -" > $A/tmux-agy-usage.dat; run agy; }
-chk "$(ag5 10 50)" "5h 50% 3p 50%" "AGY 5h 恰好 50%:不带重置"
-chk "$(ag5 11 51)" "5h 51% 1h0m 3p 50%" "AGY 5h 51%:带重置"
+chk "$(ag5 10 50)" "5h 50% 3p 50% 周四 07:00" "AGY 5h 恰好 50%:不带重置"
+chk "$(ag5 11 51)" "5h 51% 1h0m 3p 50% 周四 07:00" "AGY 5h 51%:带重置"
 rm -f $A/tmux-agy-usage-5h.*
-# 15 AGY: 3p 0% 整个隐藏;只有 ≥80% 的 Ar 带重置时刻(与下一个 <80% 的 Gm 同窗口也不合并)
+# 15 AGY: 3p 0% 整个隐藏;Ar 与 Gm 同窗口,重置时刻合并显示一次
 echo "$NOW 10 $H5R 0 $R 80 $R 12 $R - - - - - -" > $A/tmux-agy-usage.dat
-chk "$(run agy)" "Ar 80% 周四 07:00 Gm 12%" "AGY: 0% 隐藏 + 仅 ≥80% 显示重置"
+chk "$(run agy)" "Ar 80% Gm 12% 周四 07:00" "AGY: 0% 隐藏 + 同窗口合并重置"
 # 16 AGY: 全部 0% 且 5h 不触发 → 整段为空
 echo "$NOW 0 $H5R 0 $R 0 $R 0 $R - - - - - -" > $A/tmux-agy-usage.dat
 chk "$(run agy)" "" "AGY: 全 0% 整段不出现"
-# 17 top 模式 AGY 为空时只剩 Codex,不留多余分隔
-chk "$(run top)" "7d 40% 周四 07:00" "top: AGY 空时只剩 Codex"
+# 17 AGY 为空时 bottom 只剩 Claude,不留多余分隔
+chk "$(run bottom)" "7d 80% → 160% 周四 07:00" "bottom: AGY 空时只剩 Claude"
 # 17b 两行上下对齐:不折叠空格,第 1 行(Codex 单独带重置)与第 2 行(Claude 合并重置)末尾「%  周四 07:00 」间隔一致
 raw() { TMUX_CLAUDE_DIR=$D TMUX_CODEX_STATE_DIR=$C TMUX_AGY_STATE_DIR=$A TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" "$1" | sed 's/#\[[^]]*\]//g'; }
 echo "$NOW - - 60 $R - -" > $C/tmux-codex-usage.dat
