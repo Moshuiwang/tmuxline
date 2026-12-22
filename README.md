@@ -11,7 +11,7 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | `tmux.conf` | `~/.tmux.conf` | tmux 主配置;末尾 `source-file` 引入下面两份状态栏片段。开头把服务端自己所在目录放到 tmux 全局 PATH 最前面,保证状态栏任务里调用的 tmux 与服务端同版本(否则时长停在 0m、青点不闪)。新会话自动改名用的名字读 `~/.claude/tmux-session-name`(一行,不入库),缺省 `TZ-server`,如 cote 写 `Cote` |
 | `claude/tmux-status-stage-section.conf` | `~/.claude/` | 两行状态栏样式(与 biai 一致的基线) |
 | `claude/tmux-status-extra.conf` | `~/.claude/` | 叠加规则:响应式收缩、圆点修正、运行时长 |
-| `claude/tmux-claude-usage.sh` | `~/.claude/` | 额度段渲染器(每 2 秒被状态栏调用;参数 `claude` / `codex` / `agy` / `top`) |
+| `claude/tmux-claude-usage.sh` | `~/.claude/` | 额度段渲染器(每 2 秒被状态栏调用;参数 `claude` / `codex` / `agy` / `top` 第 1 行 / `bottom` 第 2 行) |
 | `claude/tmux-claude-usage-poll.sh` | `~/.claude/` | Claude 额度轮询器:拉官方用量接口,写 `*-api.dat` 与 `*-7d.hist`,算 24h 燃速 |
 | `claude/tmux-claude-usage-rate.sh` | `~/.claude/` | 周燃速 / 上周终值计算函数(轮询器引用) |
 | `claude/tmux-usage-compact.sh` | `~/.claude/` | 窄屏用的紧凑额度段 `C95 A50 X47`;AGY(A)与 Fable(F)只显示已用较高的一个 |
@@ -70,9 +70,13 @@ systemctl --user enable tmuxline-restore.service      # 不要 --now:当前 tmux
 1. **本周平均节奏**:已用 ÷ 窗口已过比例;窗口已过不足 1 天时改用上周终值当节奏(周初不再空白);
 2. **最近燃速外推**:跨周重置也连续。
 
-2026-12-12 起:预测超过 100%(到重置前会不够用)才显示箭头,否则只显示 `7d 21%`。Codex 的 5h 与 Claude 一样平时隐藏,预测 ≥ 90%(窗口开始满 30 分钟后才看预测)或已用 ≥ 80% 才出现;已用 > 50% 且预测 ≥ 100% 时附带距重置时长。AGY 的 5h 已用 > 50% 时才附带距重置时长。Claude / Codex 的 7d 重置时刻一直显示。数据超过 30 分钟没更新时整段数字变灰。
+2026-12-12 起:预测超过 100%(到重置前会不够用)才显示箭头,否则只显示 `7d 21%`。Codex 的 5h 与 Claude 一样平时隐藏,预测 ≥ 90%(窗口开始满 30 分钟后才看预测)或已用 ≥ 80% 才出现;已用 > 50% 且预测 ≥ 100% 时附带距重置时长。AGY 的 5h 已用 > 50% 时才附带距重置时长。Claude / Codex 的 7d 与 AGY 周桶的重置时刻一直显示。数据超过 30 分钟没更新时整段数字变灰。
 
 取较高者的用意:停一天不会塌成「没风险」(回落到周平均),猛干一天当天就报出来。改完当天燃速要攒够最小跨度历史才出数,「上周终值」要等下一次周重置。
+
+## 第二个 Codex 账号(2026-12-22 起,可选)
+
+有 `~/.codex-2/auth.json`(用 `CODEX_HOME=~/.codex-2 codex login` 登录)时,额度另写到 `~/.local/state/tmux-codex-quota-2/`,第 1 行两个账号并排显示,前面标 `①`(`~/.codex`)和 `②`(`~/.codex-2`)。没有这个目录的机器显示不变。窄屏紧凑额度只含第一个账号。
 
 ## 修改流程
 

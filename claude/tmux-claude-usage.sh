@@ -46,12 +46,14 @@
 #     算不出空间时也用宽松。
 #
 # 参数:`codex` 只输出 Codex 段,`claude` 只输出 Claude 段,`agy` 只输出 AGY 段,
-#   `top` 输出第 1 行右侧(AGY + Codex),不带参数三段都输出(AGY → Codex → Claude)。
-# 测试钩子:TMUX_CLAUDE_DIR / TMUX_CODEX_STATE_DIR / TMUX_AGY_STATE_DIR 改数据目录、TMUX_CLAUDE_NOW 固定「现在」(设了就不触发轮询)。
+#   `top` 输出第 1 行右侧(Codex 两个账号),`bottom` 输出第 2 行右侧(AGY + Claude),不带参数全部输出(Codex → AGY → Claude)。
+#   第二个 Codex 账号(2026-12-22 起):登录目录 ~/.codex-2(命令 codex2),存在 auth.json 才轮询,数据写 ~/.local/state/tmux-codex-quota-2/。
+#     两个账号都有数据时各自前面标 ① ②(① = codex,② = codex2);只有一个账号的机器显示不变。
+# 测试钩子:TMUX_CLAUDE_DIR / TMUX_CODEX_STATE_DIR(第二个账号用同名加 -2 的目录)/ TMUX_AGY_STATE_DIR 改数据目录、TMUX_CLAUDE_NOW 固定「现在」(设了就不触发轮询)。
 
 export TZ=UTC             # 按本机 UTC 时区格式化时间
 export LC_ALL=C.UTF-8     # 按字符(而非字节)数宽度,见 vis_w
-ONLY=$1                   # codex | claude | agy | top | 空=全部
+ONLY=$1                   # codex | claude | agy | top | bottom | 空=全部
 CLIENT=$2                 # 可选:tmux 客户端 tty,给了就按窗口标签剩下的空间逐级精简(见 fit_avail)
 
 DIR=${TMUX_CLAUDE_DIR:-$HOME/.claude}
@@ -63,11 +65,8 @@ LAST="$DIR/tmux-claude-usage-api.last"
 POLL="$DIR/tmux-claude-usage-poll.sh"
 
 CODEX_DIR=${TMUX_CODEX_STATE_DIR:-$HOME/.local/state/tmux-codex-quota}
-CODEX_CACHE="$CODEX_DIR/tmux-codex-usage.dat"
-CODEX_HIST="$CODEX_DIR/tmux-codex-usage-5h.hist"
-CODEX_STATE="$CODEX_DIR/tmux-codex-usage-5h.state"
-CODEX_LAST="$CODEX_DIR/tmux-codex-usage.last"
-CODEX_RUN_LOCK="$CODEX_DIR/tmux-codex-usage.refresh.lock"
+CODEX2_HOME="$HOME/.codex-2"
+CODEX2_DIR="${CODEX_DIR}-2"
 CODEX_REFRESH="$HOME/.codex/tmux-codex-quota-refresh.py"
 
 AGY_DIR=${TMUX_AGY_STATE_DIR:-$HOME/.local/state/tmux-agy-quota}
@@ -93,7 +92,7 @@ STALE_DIM=1800     # 数据超过 30 分钟没更新:照常显示但整段变灰
 CODEX_H5_QUIET=1800 # Codex 5h 窗口开始 30 分钟内不按预测触发(开头一次跳变会被外推成几百%)
 CODEX_RESET_USED=50 # Codex 5h 已用 > 50% 且预测 ≥ 100% 才带距重置时长
 AGY_GM_SHOW=5      # AGY 普通 Gemini 周桶已用 ≥ 5% 才常显(省横向空间)
-AGY_RESET_SHOW=80  # AGY 周桶已用 ≥ 80% 才显示重置时刻;0% 的桶整个不显示
+AGY_RESET_SHOW=0   # AGY 周桶已用 ≥ 此值才显示重置时刻;0 = 一直显示(2026-12-22 起,原为 80);0% 的桶整个不显示
 
 CLAUDE_BG="#452c20"; CLAUDE_FG="#a6c98b"; CLAUDE_DIM="#b69c89"; CLAUDE_MID="#e4b35e"; CLAUDE_HIGH="#df8896"
 CODEX_BG="#293c4f"; CODEX_FG="#a6c98b"; CODEX_DIM="#9eb6cc"; CODEX_MID="#e4b35e"; CODEX_HIGH="#df8da7"
@@ -127,14 +126,19 @@ if [ -z "$TMUX_CLAUDE_NOW" ] && [ -r "$POLL" ] && [ $((now - last)) -ge "$POLL_E
   disown 2>/dev/null
 fi
 # Codex 同样:先落盘「上次尝试时刻」再后台起刷新(失败也不会每 2 秒重试);flock 防止两次刷新重叠
-clast=0
-[ -r "$CODEX_LAST" ] && read -r clast < "$CODEX_LAST"
-isnum "$clast" || clast=0
-if [ -z "$TMUX_CLAUDE_NOW" ] && [ -r "$CODEX_REFRESH" ] && [ $((now - clast)) -ge "$POLL_EVERY" ]; then
-  mkdir -p "$CODEX_DIR" 2>/dev/null && printf '%s\n' "$now" > "$CODEX_LAST" && \
-    flock -n "$CODEX_RUN_LOCK" /usr/bin/python3 "$CODEX_REFRESH" >/dev/null 2>&1 </dev/null &
+poll_codex() { # $1=数据目录 $2=登录目录(写明,不受外部 CODEX_HOME 影响,免得两个账号串数据)
+  local lastf="$1/tmux-codex-usage.last" clast=0
+  [ -z "$TMUX_CLAUDE_NOW" ] && [ -r "$CODEX_REFRESH" ] || return
+  [ -r "$lastf" ] && read -r clast < "$lastf"
+  isnum "$clast" || clast=0
+  [ $((now - clast)) -ge "$POLL_EVERY" ] || return
+  mkdir -p "$1" 2>/dev/null && printf '%s\n' "$now" > "$lastf" && \
+    TMUX_CODEX_STATE_DIR="$1" CODEX_HOME="$2" \
+    flock -n "$1/tmux-codex-usage.refresh.lock" /usr/bin/python3 "$CODEX_REFRESH" >/dev/null 2>&1 </dev/null &
   disown 2>/dev/null
-fi
+}
+poll_codex "$CODEX_DIR" "$HOME/.codex"
+[ -r "$CODEX2_HOME/auth.json" ] && poll_codex "$CODEX2_DIR" "$CODEX2_HOME"
 # AGY 同样:每 POLL_EVERY 秒后台拉起一次
 alast=0
 [ -r "$AGY_LAST" ] && read -r alast < "$AGY_LAST"
@@ -283,7 +287,8 @@ fi
 end_block
 }
 
-render_codex() { # 进入时 out 为空,只往里写 Codex 段
+render_codex() { # $1=数据目录;进入时 out 为空,只往里写这个账号的 Codex 段
+  local CODEX_CACHE="$1/tmux-codex-usage.dat" CODEX_HIST="$1/tmux-codex-usage-5h.hist" CODEX_STATE="$1/tmux-codex-usage-5h.state"
   local cts raw_h5p raw_h5r raw_d7p raw_d7r raw_k raw_l
   [ -r "$CODEX_CACHE" ] || return
   read -r cts raw_h5p raw_h5r raw_d7p raw_d7r raw_k raw_l < "$CODEX_CACHE" || return
@@ -335,7 +340,7 @@ render_agy() { # 进入时 out 为空,只往里写 AGY 段
     x=${!v}; { isnum "$x" && [ "$x" -gt "$now" ]; } || x=-; printf -v "$v" '%s' "$x"
   done
 
-  # 2026-11-20 起:周桶 0% 整个不显示;重置时刻只在已用 ≥ AGY_RESET_SHOW 时出现(省横向空间)
+  # 2026-11-20 起:周桶 0% 整个不显示;重置时刻在已用 ≥ AGY_RESET_SHOW 时出现(2026-12-22 起为 0,即一直显示)
   local p3ok=0 arok=0 gmok=0
   [ "$ag_p3p" != - ] && [ "$ag_p3r" != - ] && [ "$ag_p3p" -gt 0 ] && p3ok=1
   [ "$ag_arp" != - ] && [ "$ag_arr" != - ] && [ "$ag_arp" -gt 0 ] && arok=1
@@ -378,6 +383,11 @@ render_agy() { # 进入时 out 为空,只往里写 AGY 段
   end_block
 }
 
+label_codex() { # $1=账号标记 $2=该账号的段 → out(段为空则不标)
+  out=$2
+  [ -n "$2" ] && out="#[fg=${CODEX_DIM},bg=${CODEX_BG}] $1$2"
+}
+
 join_segs() {
   local res="" s
   for s in "$@"; do
@@ -389,16 +399,23 @@ join_segs() {
 }
 
 render() { # 按 ONLY 渲染,结果在 out
-  local claude_out codex_out agy_out
+  local claude_out codex_out codex2_out agy_out
   out=""; render_claude; claude_out=$out
-  out=""; render_codex;  codex_out=$out
+  out=""; render_codex "$CODEX_DIR";  codex_out=$out
+  out=""; render_codex "$CODEX2_DIR"; codex2_out=$out
+  if [ -n "$codex2_out" ]; then
+    label_codex "①" "$codex_out";  codex_out=$out
+    label_codex "②" "$codex2_out"; codex2_out=$out
+    join_segs "$codex_out" "$codex2_out"; codex_out=$out
+  fi
   out=""; render_agy;    agy_out=$out
   case $ONLY in
     codex)  out=$codex_out ;;
     claude) out=$claude_out ;;
     agy)    out=$agy_out ;;
-    top)    join_segs "$agy_out" "$codex_out" ;;
-    *)      join_segs "$agy_out" "$codex_out" "$claude_out" ;;
+    top)    out=$codex_out ;;
+    bottom) join_segs "$agy_out" "$claude_out" ;;
+    *)      join_segs "$codex_out" "$agy_out" "$claude_out" ;;
   esac
   [ -n "$out" ] && out+="#[default]"
 }
