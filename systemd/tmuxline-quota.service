@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh idle Codex and AGY quotas for tmuxline
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash %h/.claude/tmux-claude-usage.sh --idle

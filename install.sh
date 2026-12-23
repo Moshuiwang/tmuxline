@@ -33,6 +33,8 @@ MAP=(
   "tmux/tmuxline-snapshot.sh            $HOME/.local/bin/tmuxline-snapshot"
   "tmux/tmuxline-restore.sh             $HOME/.local/bin/tmuxline-restore"
   "tmux/top-procs.sh                    $HOME/.local/bin/top-procs"
+  "systemd/tmuxline-quota.service       $HOME/.config/systemd/user/tmuxline-quota.service"
+  "systemd/tmuxline-quota.timer         $HOME/.config/systemd/user/tmuxline-quota.timer"
   "systemd/tmuxline-snapshot.service    $HOME/.config/systemd/user/tmuxline-snapshot.service"
   "systemd/tmuxline-snapshot.timer      $HOME/.config/systemd/user/tmuxline-snapshot.timer"
   "systemd/tmuxline-restore.service     $HOME/.config/systemd/user/tmuxline-restore.service"
