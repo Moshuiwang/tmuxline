@@ -48,6 +48,18 @@ git clone https://github.com/Moshuiwang/tmuxline ~/project/tmuxline
 - `~/.claude/settings.json` 合并 `claude/settings-hooks.snippet.json` 的 `hooks` 与 `statusLine` 段;
 - `jq`、`curl`、`flock`、Python 3.12+(`tmux-claude-age.sh` 等只用 bash);仓库外没有其他依赖(2026-09-17 起 Codex 刷新不再引用本机 `~/ai-usage-widget`)。
 
+## 无人连接时刷新 Codex 和 AGY（可选，2026-12-23）
+
+安装后在要启用的机器上执行以下命令。用户退出后仍需运行时，应先确认该用户已启用 linger。
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now tmuxline-quota.timer
+systemctl --user list-timers tmuxline-quota.timer
+```
+
+定时器每分钟检查本地记录。每个账号距上次尝试满 30 分钟才请求用量，实际间隔约 30–31 分钟。状态栏仍每 5 分钟触发，重新连接时满 5 分钟即可刷新。两种入口共用每个账号的锁和尝试时间。定时器不轮询 Claude，也不执行状态栏渲染。用 `systemctl --user disable --now tmuxline-quota.timer` 关闭补采，回退旧版本前先关闭。
+
 ## 断电重启后恢复 tmux 与 Claude(2026-12-13 起,cote 已启用)
 
 启用(每台机器单独决定,`install.sh` 只建链接不启用):

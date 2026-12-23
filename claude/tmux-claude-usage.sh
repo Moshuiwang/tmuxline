@@ -8,7 +8,7 @@
 #      超过 API_STALE 秒没更新(接口失败/凭据过期)则退回 2;
 #   2. ~/.claude/tmux-claude-usage.dat —— statusline-command.sh 顺手写的旧文件(无 Fable),
 #      超过 OLD_STALE 秒没更新则整段隐藏。
-# 轮询由本脚本触发:上次尝试距今超过 POLL_EVERY 秒就后台拉起一次轮询器,所以只在 tmux 开着时才打接口。
+# 轮询由本脚本触发:上次尝试距今超过 POLL_EVERY 秒就后台拉起一次轮询器,Claude 仍只随状态栏刷新。可选的 --idle 定时任务只补采 Codex 和 AGY。
 #   Codex 同理(2026-09-14 起):~/.local/state/tmux-codex-quota/tmux-codex-usage.dat 由
 #   ~/.codex/tmux-codex-quota-refresh.py 写,也是本脚本每 POLL_EVERY 秒后台拉起一次,不再依赖 Codex 钩子。
 #   AGY 同理(2026-11-11 起):~/.local/state/tmux-agy-quota/tmux-agy-usage.dat 由
@@ -73,8 +73,6 @@ AGY_DIR=${TMUX_AGY_STATE_DIR:-$HOME/.local/state/tmux-agy-quota}
 AGY_CACHE="$AGY_DIR/tmux-agy-usage.dat"
 AGY_HIST="$AGY_DIR/tmux-agy-usage-5h.hist"
 AGY_STATE="$AGY_DIR/tmux-agy-usage-5h.state"
-AGY_LAST="$AGY_DIR/tmux-agy-usage.last"
-AGY_RUN_LOCK="$AGY_DIR/tmux-agy-usage.refresh.lock"
 AGY_REFRESH="$HOME/.gemini/tmux-agy-quota-refresh.py"
 
 POLL_EVERY=300     # 轮询间隔(秒)
@@ -121,33 +119,48 @@ use_palette claude
 last=0
 [ -r "$LAST" ] && read -r last < "$LAST"
 isnum "$last" || last=0
-if [ -z "$TMUX_CLAUDE_NOW" ] && [ -r "$POLL" ] && [ $((now - last)) -ge "$POLL_EVERY" ]; then
+if [ "$ONLY" != --idle ] && [ -z "$TMUX_CLAUDE_NOW" ] && [ -r "$POLL" ] && [ $((now - last)) -ge "$POLL_EVERY" ]; then
   bash "$POLL" >/dev/null 2>&1 </dev/null &
   disown 2>/dev/null
 fi
-# Codex 同样:先落盘「上次尝试时刻」再后台起刷新(失败也不会每 2 秒重试);flock 防止两次刷新重叠
-poll_codex() { # $1=数据目录 $2=登录目录(写明,不受外部 CODEX_HOME 影响,免得两个账号串数据)
-  local lastf="$1/tmux-codex-usage.last" clast=0
-  [ -z "$TMUX_CLAUDE_NOW" ] && [ -r "$CODEX_REFRESH" ] || return
-  [ -r "$lastf" ] && read -r clast < "$lastf"
-  isnum "$clast" || clast=0
-  [ $((now - clast)) -ge "$POLL_EVERY" ] || return
-  mkdir -p "$1" 2>/dev/null && printf '%s\n' "$now" > "$lastf" && \
-    TMUX_CODEX_STATE_DIR="$1" CODEX_HOME="$2" \
-    flock -n "$1/tmux-codex-usage.refresh.lock" /usr/bin/python3 "$CODEX_REFRESH" >/dev/null 2>&1 </dev/null &
-  disown 2>/dev/null
+# 定时器只补采过去半小时没有轮询的账号。状态栏仍按 5 分钟检查。
+interval=$POLL_EVERY
+[ "$ONLY" = --idle ] && interval=1800
+due() {
+  local stamp=0
+  [ -r "$1" ] && read -r stamp < "$1"
+  isnum "$stamp" || stamp=0
+  (( now - stamp >= interval ))
 }
-poll_codex "$CODEX_DIR" "$HOME/.codex"
-[ -r "$CODEX2_HOME/auth.json" ] && poll_codex "$CODEX2_DIR" "$CODEX2_HOME"
-# AGY 同样:每 POLL_EVERY 秒后台拉起一次
-alast=0
-[ -r "$AGY_LAST" ] && read -r alast < "$AGY_LAST"
-isnum "$alast" || alast=0
-if [ -z "$TMUX_CLAUDE_NOW" ] && [ -r "$AGY_REFRESH" ] && [ $((now - alast)) -ge "$POLL_EVERY" ]; then
-  mkdir -p "$AGY_DIR" 2>/dev/null && printf '%s\n' "$now" > "$AGY_LAST" && \
-    flock -n "$AGY_RUN_LOCK" /usr/bin/python3 "$AGY_REFRESH" >/dev/null 2>&1 </dev/null &
-  disown 2>/dev/null
-fi
+refresh_locked() (
+  local base=$1
+  shift
+  mkdir -p "${base%/*}" || exit 1
+  exec 9>"$base.refresh.lock" || exit 1
+  flock -n 9 || exit 0
+  due "$base.last" || exit 0
+  printf '%s\n' "$now" > "$base.last" || exit 1
+  /usr/bin/python3 "$@"
+)
+poll_quota() {
+  local base=$1 script=$2
+  [ -z "$TMUX_CLAUDE_NOW" ] && [ -r "$script" ] && due "$base.last" || return 0
+  if [ "$ONLY" = --idle ]; then
+    refresh_locked "$base" "$script" || failed=1
+  else
+    refresh_locked "$base" "$script" >/dev/null 2>&1 </dev/null &
+    disown 2>/dev/null
+  fi
+}
+failed=0
+for dir in "$CODEX_DIR" "$CODEX2_DIR"; do
+  home="$HOME/.codex"
+  [ "$dir" = "$CODEX2_DIR" ] && home=$CODEX2_HOME
+  [ -r "$home/auth.json" ] || continue
+  TMUX_CODEX_STATE_DIR="$dir" CODEX_HOME="$home" poll_quota "$dir/tmux-codex-usage" "$CODEX_REFRESH"
+done
+TMUX_AGY_STATE_DIR="$AGY_DIR" poll_quota "$AGY_DIR/tmux-agy-usage" "$AGY_REFRESH"
+[ "$ONLY" = --idle ] && exit "$failed"
 
 # --- 读 Claude 数据 ---
 if [ -r "$API" ] && read -r ts h5p h5r d7p d7r fbp fbr d7k d7l fbk fbl < "$API" && isnum "$ts" && [ $((now - ts)) -le "$API_STALE" ]; then

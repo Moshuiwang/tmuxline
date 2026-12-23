@@ -4,6 +4,7 @@ cd "$(dirname "$0")" || exit 1
 rc=0
 bash test_rate.sh || rc=1
 bash test_render.sh || rc=1
+bash test_idle.sh || rc=1
 bash test_sysload.sh || rc=1
 bash test_uptime.sh || rc=1
 bash test_subagent.sh || rc=1
