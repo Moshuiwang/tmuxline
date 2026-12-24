@@ -198,14 +198,13 @@ def quota_line(used, reset, now, color, stale, conf, week):
 
 
 def quota_blocks(conf, now):
-    blocks, newest_gap = [], None
+    blocks = []
     for name, color, ts, p5, r5, p7, r7, pred in accounts(conf, now):
         left, _, right = name.partition(" ")
         if ts is None:
             blocks.append([ends(c(DIM, cut(left, 5)), c(RED, "没数据")), "", "", ""])
             continue
         gap = now - ts
-        newest_gap = gap if newest_gap is None else max(newest_gap, gap)
         stale = gap > conf["STALE_DIM"]
         note = c(YELLOW, ago(gap)) if stale else c(MUTED, cut(right, W - 2))
         title = ends(c(DIM if stale else color, cut(left, W - width(note) - (0 if stale else 1))), note)
@@ -217,7 +216,7 @@ def quota_blocks(conf, now):
                        quota_line(p5, r5, now, color, stale, conf, False),
                        quota_line(p7, r7, now, color, stale, conf, True),
                        ends(c(MUTED, "预计"), guess)])
-    return blocks, newest_gap
+    return blocks
 
 
 # ---------- 机器和网络 ----------
@@ -345,16 +344,12 @@ def frames(machine, now):
         os.environ["TZ"] = conf["TIMEZONE"]
         time.tzset()
     sep = c(LINE, "─" * W)
-    blocks, gap = quota_blocks(conf, now)
+    blocks = quota_blocks(conf, now)
     quota = []
     for block in blocks:
         quota += block + [""]
-    quota = quota[:-1] + [sep]
-    foot = []
-    if gap is not None:
-        foot.append(ends(c(DIM, "额度"), c(YELLOW if gap > conf["STALE_DIM"] else DIM, ago(gap))))
-    foot.append("   " + c(DIM, time.strftime("%H:%M", time.localtime(now))))
-    return [machine.lines(conf) + [sep] + quota + foot, quota + foot]
+    quota = quota[:-1]
+    return [machine.lines(conf) + [sep] + quota, quota]
 
 
 def pad(line):

@@ -35,6 +35,7 @@ chk "$(panes)" "w1:159 w2:159 " "默认不开"
 key() { $U send-keys -t o C-b "$1"; }
 key b; wait_for panes "w1:147 w1:11 w2:159 " "b 只开当前窗口"
 wait_for "$T capture-pane -p -t A:w1.2 | grep -c 预计" 4 "侧栏里有画面"
+chk "$($T capture-pane -p -t A:w1.2 | tail -n1 | grep -c 预计)" 1 "贴着底边放"
 chk "$($T display -p -t A:w1 '#{pane_index}')" 1 "光标留在原处"
 chk "$($T display -p -t A:w1 '#{E:@tab}')" "1:w1" "标签不多出分屏数"
 key B; wait_for panes "w1:147 w1:11 w2:147 w2:11 " "B 全部打开"

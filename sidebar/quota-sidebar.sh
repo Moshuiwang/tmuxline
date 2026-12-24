@@ -25,7 +25,7 @@ show_pane() {
   trap 'last=; resized=1' WINCH
   stty -echo 2>/dev/null
   printf '\033[?25l\033[?7l\033[2J'
-  local last="" resized=1 rows=24 started=0 f i body out
+  local last="" resized=1 rows=24 started=0 f i top body out
   local -a L
   while :; do
     [ "$resized" = 1 ] && { resized=0; read -r rows _ < <(stty size 2>/dev/null); [[ ${rows:-} =~ ^[1-9][0-9]*$ ]] || rows=24; }
@@ -44,8 +44,9 @@ show_pane() {
     body=${L[*]:1}
     if [ "$body" != "$last" ]; then
       last=$body; out=$'\033[?2026h'
-      for ((i = 1; i < ${#L[@]} && i <= rows; i++)); do out+=$'\033['"$i;1H${L[i]}"; done
-      [ "$i" -le "$rows" ] && out+=$'\033['"$i;1H"$'\033[J'
+      top=$((rows - ${#L[@]} + 1)); [ "$top" -lt 0 ] && top=0   # 贴着底边放,上面留空
+      for ((i = 1; i <= top; i++)); do out+=$'\033['"$i;1H"$'\033[2K'; done
+      for ((i = 1; i < ${#L[@]} && i <= rows; i++)); do out+=$'\033['"$((top + i));1H${L[i]}"; done
       printf '%s\033[?2026l' "$out"
     fi
     if [ "${L[0]}" = 0 ]; then read -r -t 0.5 -u 7; else read -r -t 2 -u 7; fi
