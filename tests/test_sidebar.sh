@@ -43,6 +43,21 @@ key b; wait_for panes "w1:144 w1:14 w2:159 " "b 只开当前窗口"
 wait_for "$T capture-pane -p -t A:w1.2 | grep -c ^[57][•·∣]" 8 "侧栏里有画面"
 chk "$($T capture-pane -p -t A:w1.2 | tail -n1 | grep -c "^7")" 1 "贴着底边放"
 chk "$($T display -p -t A:w1 '#{pane_index}')" 1 "光标留在原处"
+# 底部一行 / 两行
+st() { $T show -v -t A status; }; tab() { $T display -p -t "A:$1" "$($T show -gwv window-status-format)" | sed 's/#\[[^]]*\]//g; s/ *$//'; }
+rm -f "$TMP/called"; wait_for "$U capture-pane -p -t o | tail -n2 | grep -c w1" 1 "开着侧栏:底部一行"
+wait_for "grep -c poll $TMP/called | grep -vc ^0" 1 "只剩一行也照常查额度"
+$T set -p -t A:w2.1 @claude_state wait ';' set -p -t A:w2.1 @claude_age '#[fg=#f9e2af]50m' ';' set -p -t A:w2.1 @claude_sub_mark ✦²
+chk "$(tab w2)" " 2:w2 ● 50m ✦²" "圆点、时长、子代理接在窗口名后面"
+$U resize-window -t o -x 121 -y 41; $T rename-window -t A:w2 "$(printf 'n%.0s' $(seq 95))"; sleep 0.5
+chk "$($U capture-pane -p -t o | tail -n1 | grep -c 50m) $($U capture-pane -p -t o | tail -n1 | grep -c ●)" "0 1" "标签太长:去掉时长只留圆点"
+$T rename-window -t A:2 w2; $U resize-window -t o -x 159 -y 41
+$T select-window -t A:w2; chk "$(st)" "" "切到没开的窗口:两行"
+wait_for "$U capture-pane -p -t o | tail -n1 | grep -c 50m" 1 "两行时圆点仍在第二行"
+$T select-window -t A:w1; chk "$(st)" on "切回来:一行"
+$T resize-pane -Z -t A:w1; wait_for st "" "放大:两行"
+$T resize-pane -Z -t A:w1; wait_for st on "缩回:一行"
+$T set -pu -t A:w2.1 @claude_state ';' set -pu -t A:w2.1 @claude_age ';' set -pu -t A:w2.1 @claude_sub_mark
 chk "$($T display -p -t A:w1 '#{E:@tab}')" "1:w1" "标签不多出分屏数"
 bar() { $U capture-pane -p -t o | tail -n2 | grep -o '<[a-z]*>' | tr '\n' ' '; }
 wait_for bar "" "自动:开着侧栏,底部额度隐藏"

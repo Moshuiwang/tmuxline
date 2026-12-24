@@ -5,6 +5,7 @@
 #   all             全部打开 / 全部关掉;打开后新建窗口自动带上
 #   sync [窗口]     按「该不该有、放不放得下」补上、收起、把宽度调回 14;不带窗口 = 全部
 #   bar             底部状态栏的额度换一档:自动(当前窗口开着侧栏就隐藏)→ 一直显示 → 一直不显示
+#   line            按各会话当前窗口开没开侧栏,把底部改成一行或两行
 #   init            载入配置时把记住的那一档写回 tmux
 #   gone <窗口>     有分屏没了:只剩侧栏就一起关;侧栏被手动关掉就记住
 # 记在哪:窗口变量 @quota_sidebar=on/off(单独定过的,断电恢复靠存档带回);全部开关在 $STATE/all(1 或 0);底部额度那一档在 $STATE/bar。
@@ -123,6 +124,14 @@ sync_one() { # $1=窗口
 }
 sync_all() { local w; for w in $($T list-windows -a -F '#{window_id}' | sort -u); do sync_one "$w"; done; }
 
+line() {
+  local s want now
+  while IFS='|' read -r s want now; do
+    if [ "$want" = 1 ]; then [ "$now" = on ] || $T set -t "$s" status on
+    else [ "$now" = on ] && $T set -u -t "$s" status; fi
+  done < <($T list-sessions -F '#{session_id}|#{E:@one_line_want}|#{status}' 2>/dev/null)
+}
+
 case ${1:-} in
   toggle)
     look "$2" || exit 0
@@ -138,6 +147,7 @@ case ${1:-} in
     for w in $($T list-windows -a -F '#{window_id}' | sort -u); do $T set -wu -t "$w" @quota_sidebar; done
     sync_all ;;
   sync) if [ -n "${2:-}" ]; then sync_one "$2"; else sync_all; fi ;;
+  line) ;;
   init) $T set -g @quota_bar "$(bar_mode)" ;;
   bar)
     case $(bar_mode) in
@@ -152,6 +162,7 @@ case ${1:-} in
     elif [ "$($T show -wqv -t "$2" @quota_sidebar_open)" = 1 ]; then
       $T set -w -t "$2" @quota_sidebar off; clear_style "$2"
     fi ;;
-  *) echo "用法:quota-sidebar pane | toggle <窗口> | all | bar | init | sync [窗口] | gone <窗口>" >&2; exit 2 ;;
+  *) echo "用法:quota-sidebar pane | toggle <窗口> | all | bar | line | init | sync [窗口] | gone <窗口>" >&2; exit 2 ;;
 esac
+line
 exit 0
