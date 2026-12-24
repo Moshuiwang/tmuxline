@@ -16,9 +16,14 @@
 #  这里只顺手清掉残留的 @uptime。)
 # 2026-09-24 起顺带看子代理标记 @claude_subs(见 tmux-claude-hook.sh):Claude 进程没了就连同标记一起清;
 # 有条目超过 SUB_STALE 秒没动静(子代理被强杀、SubagentStop 没触发)就调钩子脚本 sub-prune 清过期条目(加锁、重算标记)。
-# 测试钩子:TMUX_CLAUDE_TMUX 指定 tmux 命令(如 "tmux -L test"),TMUX_CLAUDE_NOW 固定「现在」。
+# 2026-12-24 起按 Claude 自己记的会话状态(~/.claude/sessions/<进程号>.json)校正钩子写的 @claude_state:钩子只在事件发生时报一次,
+# 漏报或分不清就一直错着。busy 在干活 / stuck 在问你或等批准 / wait 说完了轮到你 / back 说完了、子代理或后台命令还在跑
+# (后台命令挂满 SHELL_WAIT 秒算 wait,与 sidebar/quota-sidebar-collect.py 一致)。那份文件官方没写明格式,读不懂就照旧用钩子的。
+# 测试钩子:TMUXLINE_CLAUDE_SESSIONS 换会话记录目录;TMUX_CLAUDE_TMUX 指定 tmux 命令(如 "tmux -L test"),TMUX_CLAUDE_NOW 固定「现在」。
 
 WAIT_WARN=600
+SHELL_WAIT=600
+SESS=${TMUXLINE_CLAUDE_SESSIONS:-$HOME/.claude/sessions}
 SUB_STALE=1800   # 与 tmux-claude-hook.sh 一致
 C_WARN="#f9e2af"
 T=${TMUX_CLAUDE_TMUX:-tmux}
@@ -48,7 +53,7 @@ plan() { # $1=分屏 $2=前缀(claude|codex|agy) $3=状态 $4=切换时刻 $5=�
   if   [ "$age" -lt 60 ];   then label="0m"
   elif [ "$age" -lt 3600 ]; then label="$((age / 60))m"
   else                           label="$((age / 3600))h"; fi
-  [ "$st" = wait ] && [ "$age" -ge "$WAIT_WARN" ] && label="#[fg=${C_WARN}]${label}"
+  [[ $st = wait || $st = stuck ]] && [ "$age" -ge "$WAIT_WARN" ] && label="#[fg=${C_WARN}]${label}"
   [ "$label" = "$cur" ] && return
   cmds+=(set-option -p -t "$pane" "@${pfx}_age" "$label" ';')
 }
@@ -61,13 +66,14 @@ while IFS= read -r line; do rows+=("$line"); done \
 # 残留清理:哪些分屏的进程树里真有 claude / codex / agy 在跑。
 # comm 取自可执行文件名(claude / codex / agy 都是原生二进制),最长 15 字符,用前缀匹配。
 declare -A live ppid_of
+mapfile -t run_ps < <(ps -eo pid=,ppid=,etimes=,comm= 2>/dev/null)   # 全脚本只拍这一次
 need_sweep=1   # tz 2026-09-17：嵌套 codex（Claude 派的 codex exec）检测需要进程树，每轮都扫
 if [ "$need_sweep" = 1 ]; then
   agents=()
-  while read -r pid pp comm; do
+  while read -r pid pp _ comm; do
     ppid_of[$pid]=$pp
     case $comm in claude*) agents+=("$pid claude") ;; codex*) agents+=("$pid codex") ;; agy*) agents+=("$pid agy") ;; esac
-  done < <(ps -eo pid=,ppid=,comm= 2>/dev/null)
+  done < <(printf '%s\n' "${run_ps[@]}")
   for a in "${agents[@]}"; do
     pid=${a%% *}; kind=${a##* }
     while [ -n "$pid" ] && [ "$pid" != 1 ] && [ "$pid" != 0 ]; do   # 沿父链往上,途经的每个 pid 都记为「有 kind 在跑」
@@ -84,7 +90,6 @@ fi
 RUN_IGNORE=" ${TMUXLINE_RUN_IGNORE:-btop htop top top-procs watch glances} "
 # 2026-12-14:监控程序直接作为分屏进程时(如 respawn-pane top-procs),它每秒起的 top / awk 等短命子进程也不算,否则标签偶尔闪出 ▶。
 declare -A run_child_et run_ign
-mapfile -t run_ps < <(ps -eo pid=,ppid=,etimes=,comm= 2>/dev/null)
 for l in "${run_ps[@]}"; do read -r pid _ _ comm <<< "$l"; [[ $RUN_IGNORE == *" $comm "* ]] && run_ign[$pid]=1; done
 for l in "${run_ps[@]}"; do
   read -r pid pp et comm <<< "$l"
@@ -93,6 +98,34 @@ for l in "${run_ps[@]}"; do
   cur=${run_child_et[$pp]:-0}; [ "$et" -gt "$cur" ] 2>/dev/null && run_child_et[$pp]=$et
 done
 fmt_run() { local s=$1; if [ "$s" -ge 3600 ]; then printf '%dh%02dm' $((s/3600)) $((s%3600/60)); elif [ "$s" -ge 60 ]; then printf '%dm' $((s/60)); else printf '<1m'; fi; }
+
+# Claude 自己的记录:分屏 → 状态 / 从何时起 / 哪个进程 / 提问过没有。每份一行(文件末尾没有换行,awk 1 补上),坏的跳过
+declare -A rec_st rec_at rec_pid rec_asked
+while IFS='|' read -r pid pane st at asked; do
+  [[ $pid =~ ^[0-9]+$ && $pane =~ ^%[0-9]+$ && $at =~ ^[0-9]{1,11}$ ]] || continue
+  rec_st[$pane/$pid]=$st; rec_at[$pane/$pid]=$at; rec_asked[$pane/$pid]=$asked; rec_pid[$pane]+=" $pid"
+done < <(awk 1 "$SESS"/*.json 2>/dev/null | jq -rR 'try (fromjson | select(.kind == "interactive")
+  | [.pid, (.tmux | capture(":@[0-9]+[.](?<p>%[0-9]+)$").p), .status, (.statusUpdatedAt / 1000 | floor), (if .promptedAt then 1 else 0 end)]
+  | map(tostring) | join("|")) catch empty' 2>/dev/null)
+recorded() { # $1=分屏 $2=分屏进程 $3=钩子写的状态 $4=子代理列表 → 设 new_st new_at;没有可信的记录返回 1
+  local pid p
+  for pid in ${rec_pid[$1]:-}; do
+    p=$pid   # 进程确实在这个分屏里才算(别的 tmux 服务端也有同号的分屏)
+    while [ -n "$p" ] && [ "$p" != "$2" ] && [ "$p" -gt 1 ]; do p=${ppid_of[$p]:-}; done
+    [ -n "$p" ] && [ "$p" = "$2" ] || continue
+    new_at=${rec_at[$1/$pid]}
+    [ -z "$3" ] && [ "${rec_asked[$1/$pid]}" = 0 ] && return 1   # 刚打开、还没提问过:不画点
+    case ${rec_st[$1/$pid]} in
+      busy) new_st=busy ;;
+      waiting) new_st=stuck ;;
+      idle) if [ -n "$4" ]; then new_st=back; else new_st=wait; fi ;;
+      shell) if [ -n "$4" ] || [ $((now - new_at)) -lt "$SHELL_WAIT" ]; then new_st=back; else new_st=wait; fi ;;
+      *) return 1 ;;
+    esac
+    return 0
+  done
+  return 1
+}
 
 any_busy=0; blink_cur=""; up_cur=""
 for line in "${rows[@]}"; do
@@ -108,6 +141,11 @@ for line in "${rows[@]}"; do
       break
     fi
   done
+  if recorded "$pane" "$ppid" "$cst" "$csubs"; then
+    [ "$cst" = "$new_st" ] || cmds+=(set-option -p -t "$pane" @claude_state "$new_st" ';')
+    [ "$csince" = "$new_at" ] || cmds+=(set-option -p -t "$pane" @claude_since "$new_at" ';')
+    cst=$new_st; csince=$new_at
+  fi
   if [ -n "$kst" ] && [ "$need_sweep" = 1 ] && [ -z "${live[$ppid/codex]}" ]; then
     cmds+=(set-option -p -t "$pane" -u @codex_state ';' set-option -p -t "$pane" -u @codex_pending ';' set-option -p -t "$pane" -u @codex_busy ';'); kst=""
   fi

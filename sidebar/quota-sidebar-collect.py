@@ -437,8 +437,9 @@ class Machine:
         cpu, mem, io, disk, temp = self.now
         t = "  --" if temp is None else percent(temp).replace("%", "°")
         out = [
-            ends(c("#89b4fa", "\U000f061a") + c(level(cpu, 80, 90, TEXT), percent(cpu)),
-                 c("#cba6f7", "\U000f035b") + c(level(mem, 80, 90, TEXT), percent(mem))),
+            # 字体里名叫 memory 的图标画的是处理器,名叫 chip 的像内存条,按画出来的样子用
+            ends(c("#89b4fa", "\U000f035b") + c(level(cpu, 80, 90, TEXT), percent(cpu)),
+                 c("#cba6f7", "\U000f061a") + c(level(mem, 80, 90, TEXT), percent(mem))),
             # 硬盘:数字是等硬盘的时间,空间快满只让图标变色
             ends(c(level(disk, 80, 90, MUTED), "\U000f02ca") + c(level(io or 0, 20, 50, TEXT), "  --" if io is None else percent(io)),
                  c("#fab387", "\U000f050f") + c(level(temp or 0, 75, 85, TEXT), t)),
