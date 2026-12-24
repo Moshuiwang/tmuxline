@@ -101,11 +101,24 @@ chk "$(raw top | grep -o '% *周四 07:00 *$')|$(raw claude | grep -o '% *周四
 NOW=$((R-3600)); echo "$NOW - - 7 $R 3 $R - - - -" > $D/tmux-claude-usage-api.dat
 chk "$(run claude)" "7d 7% F 3% 今天 07:00" "用量低也带重置时刻"
 # 17c-2 时区读配置文件:重置 = 北京周四 07:00(UTC 周三 23:00);今天/明天按该时区的日子算
-R2=$((R-28800)); tz() { [ -n "$1" ] && echo "$1" > $D/tmux-timezone; NOW=$((R2-$2)); echo "$NOW - - 7 $R2 3 $R2 - - - -" > $D/tmux-claude-usage-api.dat; run claude | grep -o "[今明]天 ..:.."; rm -f $D/tmux-timezone; }
+R2=$((R-28800)); tz() { [ -n "$1" ] && echo "TIMEZONE=$1" > $D/tmuxline.conf; NOW=$((R2-$2)); echo "$NOW - - 7 $R2 3 $R2 - - - -" > $D/tmux-claude-usage-api.dat; run claude | grep -o "[今明]天 ..:.."; rm -f $D/tmuxline.conf; }
 chk "$(tz Asia/Shanghai 28800)" "明天 07:00" "时区 北京:零点前"
 chk "$(tz Asia/Shanghai 23400)" "今天 07:00" "时区 北京:零点后"
 chk "$(tz America/New_York 72000)" "明天 19:00" "时区 负时差:零点前"
-chk "$(tz "" 28800)" "今天 23:00" "没有时区文件:按 UTC"
+chk "$(tz "" 28800)" "今天 23:00" "没有配置文件:按 UTC"
+# 17c-3 本机配置:每项生效;写错的值、陌生名字、命令都不起作用
+conf() { printf '%b' "$1" > $D/tmuxline.conf; run "$2"; rm -f $D/tmuxline.conf; }
+NOW=$((R-WEEK/2)); echo "$NOW 60 $((NOW+9000)) 60 $R 3 $R - - - -" > $D/tmux-claude-usage-api.dat; echo "$NOW - - 40 $R - -" > $C/tmux-codex-usage.dat
+base=$(run claude); chk "$base" "7d 60% → 120% F 3% 周四 07:00" "配置:无文件时的基准"
+chk "$(conf 'WEEK_PRED_SHOW = 130  # 注释\n' claude)" "7d 60% F 3% 周四 07:00" "配置:预测门槛(带空格和注释)"
+chk "$(conf 'SHOW_RESET=0' claude)" "7d 60% → 120% F 3%" "配置:不显示重置时刻(末行无换行)"
+chk "$(conf 'H5_SHOW_USED=60\n' claude)" "5h 60% 7d 60% → 120% F 3% 周四 07:00" "配置:5h 门槛"; rm -f $D/tmux-claude-usage-5h.state
+chk "$(conf 'ROW1=claude codex\nROW2=\n' top)|$(conf 'ROW2=\n' bottom)" "$base 7d 40% 周四 07:00|" "配置:每行放谁"
+chk "$(conf "USED_RED=abc\nWEEK_PRED_SHOW=-1\nPOLL_EVERY=1\nPATH=/x\nTIMEZONE=\nX=\$(touch $W/pwn)\n" claude)$(ls $W/pwn 2>/dev/null)" "$base" "配置:写错的值和命令不起作用"
+NOW=$((NOW+1000)); chk "$(conf '' claude)|$(conf 'POLL_EVERY=600\n' claude | cut -c1-6)" "|7d 60%" "配置:查询间隔放长后数据不算过期"; NOW=$((NOW-1000))
+col() { printf '%b' "$1" > $D/tmuxline.conf; TMUX_CLAUDE_DIR=$D TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" claude | grep -o '#[0-9a-f]\{6\},bg=[^]]*\] 7d' | cut -c1-7; rm -f $D/tmuxline.conf; }
+chk "$(col '') $(col 'USED_RED=60\n') $(col 'USED_YELLOW=61\n')" "#e4b35e #df8896 #a6c98b" "配置:变黄变红的分界"
+chk "$(conf "$(cat $ROOT/claude/tmuxline.conf.example)\n" claude)" "$base" "配置:样例文件等于默认值"
 # 17d 数据超过 30 分钟没更新:文字不变,数字整段变灰(只剩 DIM 一种前景色)
 NOW=$((R-WEEK/2)); fgs() { TMUX_CLAUDE_DIR=$D TMUX_CODEX_STATE_DIR=$C TMUX_AGY_STATE_DIR=$A TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" "$1" | grep -o 'fg=#[0-9a-f]*' | sort -u | tr '\n' ' '; }
 echo "$((NOW-1800)) - - 60 $R - -" > $C/tmux-codex-usage.dat; chk "$(fgs codex)" "fg=#9eb6cc fg=#df8da7 fg=#e4b35e " "codex 30 分钟内正常配色"
