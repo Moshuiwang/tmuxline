@@ -16,12 +16,14 @@ data() {
   echo "$NOW 41 1798122960 0 - - - 30 1798460244 - - - - 273 0" > "$TMP/a/tmux-agy-usage.dat"
 }
 data; out=$(once)
-chk "$(grep -c ∣ <<< "$out")" 8 "四个账号都有"
+chk "$(grep -c "[▰▱]" <<< "$out")" 8 "四个账号都有"
 chk "$(grep -c "预计\|→" <<< "$out")" 0 "不显示预计"
 chk "$(python3 -c '
 import sys,unicodedata
 print({sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l) for l in sys.stdin.read().splitlines()})' <<< "$out")" "{14}" "每行正好 14 格"
-chk "$(grep '∣' <<< "$out" | tr -s ' ' | tr '\n' '|')" "•••······∣ |•••••••••∣••··|•••···∣··· |•∣············|∣········· |••••·····∣····|••∣•······ |••••·∣········|" "进度线:粗点是已用,竖线是时间"
+# 白色那段(现在)换成 | 再比:没有别的地方用白色
+marks=$(TMUX_CLAUDE_NOW=$NOW python3 "$ROOT/sidebar/quota-sidebar-collect.py" --once | sed 's/\x1b\[38;2;255;255;255m./|/g; s/\x1b\[[0-9;]*m//g' | grep '[▰▱]' | tr -d ' ' | tr '\n' ' ')
+chk "$marks" "▰▰▰▱▱▱▱▱▱| ▰▰▰▰▰▰▰▰▰|▰▰▱▱ ▰▰▰▱▱▱|▱▱▱ ▰|▱▱▱▱▱▱▱▱▱▱▱▱ |▱▱▱▱▱▱▱▱▱ ▰▰▰▰▱▱▱▱▱|▱▱▱▱ ▰▰|▰▱▱▱▱▱▱ ▰▰▰▰▱|▱▱▱▱▱▱▱▱ " "标尺:实心是已用,白色是现在,5 小时在上、7 天在下"
 chk "$(grep -o '[0-9]*%  *[0-9]*天' <<< "$out" | tr -s ' ' | tr '\n' '|')" "85% 2天|15% 6天|31% 2天|30% 4天|" "周额度一行写已用和还剩几天"
 chk "$(grep -oE '[0-9]+h[0-9]+m$|[0-9]+m$' <<< "$out" | tr '\n' ' ')" "6m 1h32m 5h0m 3h42m " "5 小时额度写还剩多久"
 for left in 85000:23h 1800:30m 86400:1天 517000:6天 604000:7天; do

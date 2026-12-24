@@ -32,7 +32,7 @@ TICK, NET_EVERY = 5, 60
 HOUR, DAY = 3600, 86400
 RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#45475a"
-DOT = "#585b70"
+DOT, NOW = "#585b70", "#ffffff"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#a6e3a1"
 
@@ -178,16 +178,17 @@ def days_left(reset, now):
 
 
 def track(used, reset, now, color, stale, unit, units):
-    """进度线,每天(每小时)两个点:粗点 = 已用,细点 = 没用,短竖线 = 时间走到哪;竖线右边每两个点就是还剩一天(一小时)。"""
+    """标尺,每天(每小时)两段:实心 = 已用,空心 = 没用,白色那段 = 现在;白色右边每两段就是还剩一天(一小时)。"""
     n = units * 2
     if used is None or (reset is not None and reset <= now):
-        return c(DOT, "\u00b7" * n)
-    tick = None if reset is None else max(0, min(n - 1, (units * unit - reset + now) * 2 // unit))
-    return "".join(
-        c(MUTED if stale else TEXT, "\u2223") if i == tick
-        else c(DIM if stale else color, "\u2022") if (i + 0.5) * 100 / n <= used
-        else c(DOT, "\u00b7")
-        for i in range(n))
+        return c(LINE, "\u25b1" * n)
+    here = None if reset is None else max(0, min(n - 1, (units * unit - reset + now) * 2 // unit))
+    out = ""
+    for i in range(n):
+        full = (i + 0.5) * 100 / n <= used
+        shade = (MUTED if stale else NOW) if i == here else (DIM if stale else color) if full else DOT
+        out += c(shade, "\u25b0" if full else "\u25b1")
+    return out
 
 
 def used_text(used, color, stale, conf):
@@ -215,8 +216,8 @@ def quota_blocks(conf, now):
         title = ends(c(DIM if stale else color, cut(left, W - width(note) - (0 if stale else 1))), note)
         blocks.append([title,
                        quota_line(p5, r5, now, color, stale, conf, False),
-                       track(p5, r5, now, color, stale, HOUR, 5),
                        quota_line(p7, r7, now, color, stale, conf, True),
+                       track(p5, r5, now, color, stale, HOUR, 5),
                        track(p7, r7, now, color, stale, DAY, 7)])
     return blocks
 
