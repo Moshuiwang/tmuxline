@@ -75,13 +75,19 @@ ses() { # $1=窗口 $2=状态 $3=等什么 $4=几秒前
 }
 todo() { $T capture-pane -p -t A:w1.2 | sed '1,/^─/d' | sed '1,/^─/d' | tr -s ' ' | tr '\n' '|'; }
 wait_for todo "" "没有要管的,整块不显示"
-ses w2 waiting "input needed" 130; wait_for todo "? 2w2 2m|" "在问你"
-ses w2 waiting "permission prompt" 130; wait_for todo "! 2w2 2m|" "等你批准"
-ses w2 shell "" 130; wait_for todo "" "后台还在跑,不列"
-sleep 1; ses w2 idle "" 0; wait_for todo "✓ 2w2 0m|" "做完了没看"
+ses w2 waiting "input needed" 130; wait_for todo "? 2:w2 2m|" "在问你"
+ses w2 waiting "permission prompt" 130; wait_for todo "! 2:w2 2m|" "等你批准"
+ses w2 shell "" 130; wait_for todo "● 2|" "后台还在跑,只写编号"
+$T set -p -t A:w2.1 @claude_sub_mark ✦³; ses w2 busy "" 0; wait_for todo "● 2³|" "在干活,带子代理个数"
+ses w2 idle "" 60; wait_for todo "● 2³|" "说完了但子代理还在跑,算在干活"; $T set -pu -t A:w2.1 @claude_sub_mark
+sleep 1; ses w2 idle "" 0; sleep 4; wait_for todo "● 2:w2 0m|" "做完了没看"
 $T select-window -t A:w2; sleep 2.5; $T select-window -t A:w1; wait_for todo "" "切过去看过就消失"
-echo '{bad' > "$TMP/sessions/1.json"; ses w2 waiting "input needed" 0; wait_for todo "? 2w2 0m|" "坏文件不影响"
-$U resize-window -t o -x 159 -y 24; wait_for "$T capture-pane -p -t A:w1.2 | grep -c '^? 2w2'" 1 "窗口矮:对话还在"
+$T new-session -d -s Z -n far -x 159 -y 41 -c "$TMP" "bash --norc"; sed "s/A:w2/x/;s/@[0-9]*[.]%[0-9]*/$($T display -p -t Z:far '#{window_id}.#{pane_id}')/" "$TMP"/sessions/*.json > "$TMP/z"
+sed 's/idle/waiting/' "$TMP/z" > "$TMP/sessions/$($T display -p -t Z:far '#{pane_pid}').json"; wait_for "todo | grep -c 'Ma:far'" 1 "别的会话编成 Ma"
+$U send-keys -t o C-b M-a; wait_for "$T display -p -c $($T list-clients -F '#{client_tty}') '#{client_session}'" Z "Ctrl-a Alt-a 跳过去"
+$T switch-client -c "$($T list-clients -F '#{client_tty}')" -t A; $T kill-session -t Z; rm -f "$TMP"/sessions/*
+echo '{bad' > "$TMP/sessions/1.json"; ses w2 waiting "input needed" 0; wait_for todo "? 2:w2 0m|" "坏文件不影响"
+$U resize-window -t o -x 159 -y 24; wait_for "$T capture-pane -p -t A:w1.2 | grep -c '^? 2:w2'" 1 "窗口矮:对话还在"
 chk "$($T capture-pane -p -t A:w1.2 | grep -c BJ\\\|GGL)" 0 "窗口矮:先去掉机器和网络"
 $U resize-window -t o -x 159 -y 41; rm -f "$TMP"/sessions/*; wait_for todo "" "对话关了就不列"
 key B; wait_for panes "w1:144 w1:14 w2:144 w2:14 " "B 全部打开"

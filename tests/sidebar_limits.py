@@ -48,12 +48,19 @@ for used, left, age, name in cases:
 # 对话名字也取极端值
 att = q.Attention(None)
 att.since = 0
-for name, index in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["", "3", "12", "123"]):
+for name, index in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["3", "12", "123", "Mb", "M"]):
     for status, why, old in (("waiting", "input needed", 0), ("waiting", "permission prompt", 99999), ("idle", "", 10**7), ("idle", "", 700)):
-        att.windows = lambda i=index, n=name: ({"@1": (i, n)}, set())
-        att.sessions = lambda s=status, w=why, o=old: iter([("s", "@1", s, w, NOW - o, True)])
+        att.windows = lambda i=index, n=name: ({"@1": (i, n)}, {}, set())
+        att.sessions = lambda s=status, w=why, o=old: iter([("s", "@1", "%1", s, w, NOW - o, True)])
         for line in att.lines(NOW):
             check(f"对话 {index}{name} {status}", line)
+
+for n in (1, 6, 7, 30):   # 很多窗口同时在干活
+    for mark in ("", "\u00b9", "\u2079\u207a"):
+        att.windows = lambda: ({f"@{i}": (str(i) if i < 20 else "Ma", "x") for i in range(n)}, {f"%{i}": mark for i in range(n) if mark}, set())
+        att.sessions = lambda: iter([(str(i), f"@{i}", f"%{i}", "busy", "", NOW, True) for i in range(n)])
+        for line in att.lines(NOW):
+            check(f"在干活 {n}", line)
 
 m = q.Machine()
 for v in (0, 9, 99, 100):
@@ -72,7 +79,7 @@ for ms in (False, 1, 999, 1000, 9999, 10000, 99999, 10**7):
 # 上面用自己的算法量宽度;再让 tmux 实际排一遍,以它的光标位置为准
 sock = f"sidebarlimit{os.getpid()}"
 lines = [v for k, v in seen.items() if k.strip()]
-picked = [x for x in lines if re.search(r"100|999|[一-龥]{3}|前|没|断|\.\ds|\u0301|°|[?!\u2713]", clean(x[1]))][:120] + random.sample(lines, 30)
+picked = [x for x in lines if re.search(r"100|999|[一-龥]{3}|前|没|断|\.\ds|\u0301|°|[?!\u25cf]", clean(x[1]))][:120] + random.sample(lines, 30)
 with tempfile.TemporaryDirectory() as d:
     with open(f"{d}/p.py", "w") as f:
         f.write("import sys,termios,tty,re\ntty.setraw(0)\nout=[]\n"

@@ -36,7 +36,7 @@ TICK, NET_EVERY = 6, 60
 HOUR, DAY = 3600, 86400
 RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#45475a"
-DOT = "#585b70"
+DOT, BUSY = "#585b70", "#89dceb"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#cba6f7"   # AGY 用紫色,与底部一致;绿色只留给「正常」
 
@@ -72,6 +72,10 @@ def load_conf():
 
 
 # ---------- 排版 ----------
+
+def bold(text):
+    return "\033[1m" + text
+
 
 def c(color, text):
     r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
@@ -233,13 +237,13 @@ def quota_blocks(conf, now):
     for name, color, ts, limits in accounts(conf, now):
         left, _, right = name.partition(" ")
         if ts is None:
-            blocks.append([ends(c(DIM, cut(left, W - 7)), c(RED, "没数据"))])
+            blocks.append([ends(bold(c(DIM, cut(left, W - 7))), c(RED, "没数据"))])
             continue
         gap = now - ts
         stale = gap > conf["STALE_DIM"]
         # 名字太长先截右边的套餐,名字至少留 7 格;旧数的「多久前」不截
         note = ago(gap) if stale else cut(right, W - 1 - min(width(left), 7))
-        title = ends(c(DIM if stale else color, cut(left, W - width(note) - (1 if note else 0))),
+        title = ends(bold(c(DIM if stale else color, cut(left, W - width(note) - (1 if note else 0)))),
                      c(YELLOW if stale else MUTED, note))
         blocks.append([title] + [quota_line(x, now, color, stale, conf) for x in limits if x.number]
                       + [track(x, now, color, stale) for x in limits])
@@ -397,10 +401,11 @@ class Machine:
 
 class Attention:
     """读 Claude 自己记的会话状态(~/.claude/sessions/<进程号>.json,官方没写明格式,字段不对就当没有),
-    挑出:在问你、等你批准、做完了你还没看过的。看没看过按 tmux 里有没有切到那个窗口算,记在 <运行目录>/seen.json。"""
+    分成:在干活(只写编号)、在问你、等你批准、说完了你还没看过的。看没看过按 tmux 里有没有切到那个窗口算,记在 <运行目录>/seen.json。"""
 
     def __init__(self, folder):
         self.path = f"{folder}/seen.json" if folder else None
+        self.jump = None
         self.since, self.seen = time.time(), {}   # 第一次启动之前就做完的,不算没看
         try:
             with open(self.path, encoding="utf-8") as f:
@@ -422,26 +427,42 @@ class Attention:
             os.replace(self.path + ".tmp", self.path)
 
     def windows(self):
-        """{窗口号: (序号或空, 名字)} 和正在看的窗口。序号只给窗口最多的那个会话:别的会话里 Ctrl-a 数字跳不过去。"""
+        """{窗口: (编号, 名字)}、{分屏: 子代理个数上标}、正在看的窗口。
+        编号:窗口最多的那个会话用窗口号(Ctrl-a 数字);别的会话按会话名、窗口号排成 Ma…Mm(Ctrl-a Alt-字母),对照写进 <运行目录>/jump。"""
         if not self.sock:
-            return {}, set()
+            return {}, {}, set()
         try:
-            out = subprocess.run([self.tmux, "-S", self.sock, "list-windows", "-a", "-F",
-                                  "W|#{window_id}|#{session_id}|#{window_index}|#{window_name}", ";",
-                                  "list-clients", "-F", "C|#{window_id}|#{client_activity}"],
+            out = subprocess.run([self.tmux, "-S", self.sock, "list-panes", "-a", "-F",
+                                  "P|#{window_id}|#{session_id}|#{window_index}|#{pane_id}|#{@claude_sub_mark}|#{s/[|]/ /:session_name}|#{window_name}",
+                                  ";", "list-clients", "-F", "C|#{window_id}|#{client_activity}"],
                                  capture_output=True, text=True, timeout=3).stdout
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
-            return {}, set()
-        rows = [line.split("|", 4) for line in out.splitlines()]
-        wins = [x for x in rows if x[0] == "W" and len(x) == 5]
-        count = collections.Counter(x[2] for x in wins)
+            return {}, {}, set()
+        rows = [line.split("|", 7) for line in out.splitlines()]
+        panes = [x for x in rows if x[0] == "P" and len(x) == 8]
+        subs = {x[4]: x[5].lstrip("\u2726") or "\u00b9" for x in panes if x[5]}
+        wins = {(x[2], x[1]): (x[6], int(x[3]), x[7]) for x in panes}
+        count = collections.Counter(sid for sid, _ in wins)
         main = count.most_common(1)[0][0] if count else None
-        table = {}
-        for _, wid, sid, index, name in wins:
-            table[wid] = (index if sid == main else "", "".join(ch for ch in name if ch.isprintable()))
+        table, jump = {}, ""
+        letters = iter("abcdefghijklm")   # n、o、p 是 tmux 自带的键
+        for (sid, wid), (_, index, name) in sorted(wins.items(), key=lambda x: (x[0][0] != main, x[1])):
+            if wid in table:   # 几个会话共用的窗口只列一次
+                continue
+            label = str(index)
+            if sid != main:
+                letter = next(letters, "")
+                label = "M" + letter
+                jump += f"{letter} {sid}:{wid}\n" if letter else ""
+            table[wid] = (label, "".join(ch for ch in name if ch.isprintable()))
+        if self.path and jump != self.jump:
+            with open(self.path + ".jump", "w", encoding="utf-8") as f:
+                f.write(jump)
+            os.replace(self.path + ".jump", os.path.dirname(self.path) + "/jump")
+            self.jump = jump
         # 人离开十分钟以上(没按过键),停在眼前的窗口也不算看过
         looking = {x[1] for x in rows if x[0] == "C" and len(x) == 3 and x[2].isdigit() and time.time() - int(x[2]) < 600}
-        return table, looking
+        return table, subs, looking
 
     def sessions(self):
         try:
@@ -455,17 +476,17 @@ class Attention:
                 with open(f"/proc/{name[:-5]}/environ", "rb") as f:   # 只取 TMUX 一项:认清是哪个 tmux 服务端
                     env = f.read().split(b"\0")
                 sock = next((x[5:].split(b",")[0].decode() for x in env if x.startswith(b"TMUX=")), "")
-                window = re.search(r":(@[0-9]+)\.%[0-9]+$", d["tmux"])
+                window = re.search(r":(@[0-9]+)\.(%[0-9]+)$", d["tmux"])
                 if d["kind"] == "interactive" and sock == self.sock and window:
-                    yield str(d["sessionId"]), window.group(1), d["status"], d.get("waitingFor") or "", \
+                    yield str(d["sessionId"]), window.group(1), window.group(2), d["status"], d.get("waitingFor") or "", \
                         float(d["statusUpdatedAt"]) / 1000, bool(d.get("promptedAt"))
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
 
     def lines(self, now):
-        table, looking = self.windows()
-        stuck, done, alive, changed = [], [], set(), False
-        for sid, wid, status, why, at, asked in self.sessions():
+        table, subs, looking = self.windows()
+        stuck, turn, work, alive, changed = [], [], {}, set(), False
+        for sid, wid, pane, status, why, at, asked in self.sessions():
             alive.add(sid)
             if wid not in table:
                 continue
@@ -474,18 +495,32 @@ class Attention:
                 self.seen[sid] = now
             if status == "waiting":
                 stuck.append((at, "!" if re.search("permission|sandbox|worker", why) else "?", wid))
+            elif status in ("busy", "shell") or pane in subs:   # shell = 说完了,后台还有命令在跑
+                busy, mark = work.get(wid, (False, ""))
+                work[wid] = (busy or status != "shell", mark or subs.get(pane, ""))
             elif status == "idle" and asked and now - at >= 5 and at > max(self.since, self.seen.get(sid, 0)):
-                done.append((at, "\u2713", wid))
+                turn.append((at, "\u25cf", wid))
         if set(self.seen) - alive:
             self.seen, changed = {k: v for k, v in self.seen.items() if k in alive}, True
         if changed:
             self.save()
-        out = []
-        for at, mark, wid in sorted(stuck) + sorted(done):
-            index, name = table[wid]
+        # 在干活的只写编号,一行排不下就换行;放在最上面,地方不够时先省下面的
+        out, line = [], ""
+        order = list(table)
+        for wid in sorted(work, key=order.index):
+            busy, mark = work[wid]
+            word = c(TEXT if busy else DIM, table[wid][0]) + (c(AGY, mark) if mark else "")
+            if line and width(line) + 1 + width(word) > W:
+                out.append(ends(line))
+                line = ""
+            line += (" " if line else c(BUSY, "\u25cf ") if not out else "  ") + word
+        if line:
+            out.append(ends(line))
+        for at, mark, wid in sorted(stuck) + sorted(turn):
+            label, name = table[wid]
             age = ago(int(now - at)).rstrip("前")
-            color = GREEN if mark == "\u2713" else YELLOW
-            out.append(ends(c(color, mark) + " " + c(MUTED if color == GREEN else TEXT, cut(index + name, W - 3 - width(age))),
+            color = YELLOW if mark == "\u25cf" else RED
+            out.append(ends(c(color, mark) + " " + c(MUTED, label + ":") + c(TEXT, cut(name, W - 4 - width(label) - width(age))),
                             c(DIM, age)))
         return out
 
