@@ -700,10 +700,15 @@ def head_line(name, up):
     return left + c(LINE, "─" * (W - width(left) - width(right))) + right
 
 
+def foot_line(now):
+    """嵌在下边框右边的时间,和左上角会话名同样的底色。"""
+    return c(LINE, "─" * (W - 8)) + "\033[1;48;2;69;71;90m" + c(TEXT, time.strftime(" %H:%M ", time.localtime(now))) + c(LINE, "─")
+
+
 def frame_text(now, heads, machine, blocks, todo, ranks):
     """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、对话几行、每个账号「全部行数/去掉标尺后行数」;
-    第二行:分隔线;然后四段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行;对话每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
-    heads = [f"{pane} {pad(line)}" for pane, line in sorted(heads.items())]
+    第二行:分隔线;然后四段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行,「clock」那行是下边框里的时间,都要;对话每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
+    heads = [f"{pane} {pad(line)}" for pane, line in sorted({**heads, "clock": foot_line(now)}.items())]
     todo = [f"{rank} {pad(line)}" for rank, line in zip(ranks, todo)]
     sizes = [len(heads), len(machine), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
     sizes = " ".join(str(x) for x in sizes)

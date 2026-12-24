@@ -59,6 +59,7 @@ for name, index, mark in itertools.product(["ops", "很长的中文窗口名字"
 for name in NAMES + ["", "🇹🇿tz", "👀" * 9, "很长的会话名字啊啊"]:
     for up in ("", "1M", "23H", "100Y"):
         check(f"会话 {name} {up}", q.head_line(name, up))
+check("时间", q.foot_line(NOW))
 
 # 按窗口编号排;去留次序:卡住 → 没看过 → 看过 → 在干活 → 后台还在跑;一个窗口只写最要紧的;没提过问的不列;刚停下 5 秒内当还在干活
 def talk(i, state, old, seen=False, asked=True):

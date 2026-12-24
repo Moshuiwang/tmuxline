@@ -57,7 +57,7 @@ fit() {
   V=("${L[@]:2:nm < rows ? nm : rows}"); at=$((2 + nm))
   for ((i = 0; i < n; i++)); do
     if [ "${keep[i]}" -gt 0 ]; then
-      if [ "$used" = 0 ]; then V+=("${L[1]}"); used=1; elif [ "$gap" = 1 ]; then V+=("              "); fi
+      if [ "$used" = 0 ]; then V+=("${L[1]}额度"); used=1; elif [ "$gap" = 1 ]; then V+=("              "); fi
       V+=("${L[@]:at:keep[i]}")
     fi
     at=$((at + ${sizes[i]%/*}))
@@ -65,7 +65,7 @@ fit() {
   for ((i = 0; i < n; i++)); do [ "${keep[i]}" = "${sizes[i]%/*}" ] || return 0; done   # 账号没放全就不列对话
   room=$((rows - need - 1))   # 减去对话上面的分隔线
   [ "$na" -gt 0 ] && [ "$room" -gt 0 ] || return 0
-  V+=("${L[1]}")
+  V+=("${L[1]}会话")
   hide=0; [ "$na" -gt "$room" ] && hide=$((na - room + 1))   # 最后一行让给「还有 N 个」
   # 每行开头是去留次序,收起次序最靠后的几个,剩下的仍按编号排
   for line in "${L[@]:at:na}"; do
@@ -96,7 +96,7 @@ show_pane() {
   stty -echo 2>/dev/null
   printf '\033[?25l\033[?7l\033[2J'
   local last="" resized=1 rows=24 started=0 i body out head sum shown="" at nh nm na spec dot=●
-  local own="" full=24 B=$'\033[38;2;88;91;112m' N=$'\033[0m' flat="──────────────"
+  local own="" foot="" title T=$'\033[38;2;127;132;156m' full=24 B=$'\033[38;2;88;91;112m' N=$'\033[0m' flat="──────────────"
   local -a L V sizes blink
   while :; do
     head=; [ -r "$RUN/frame" ] && read -r head < "$RUN/frame"
@@ -111,16 +111,19 @@ show_pane() {
         started=$EPOCHSECONDS
         setsid -f /usr/bin/python3 "${SELF%/*}/quota-sidebar-collect.py" "$RUN" </dev/null >/dev/null 2>"$RUN/error.log" 7>&- 8>&-
       fi
-      at=0; shown=; blink=(); V=("启动中        ")
+      at=0; shown=; foot=; blink=(); V=("启动中        ")
     else
       mapfile -t L < "$RUN/frame"
       read -r at shown nh nm na spec <<< "${L[0]}"
-      # 开头那几行里只留自己的(会话名),嵌进上边框
-      own=; for ((i = 2; i < 2 + nh; i++)); do [ "${L[i]%% *}" = "${TMUX_PANE:-}" ] && own=${L[i]#* }; done
+      # 开头那几行里只留自己的(会话名),嵌进上边框;clock 那行是现在几点,嵌进下边框
+      own=; foot=
+      for ((i = 2; i < 2 + nh; i++)); do
+        case ${L[i]%% *} in clock) foot=${L[i]#* } ;; "${TMUX_PANE:-}") own=${L[i]#* } ;; esac
+      done
       L=("${L[@]:0:2}" "${L[@]:2+nh}")
       read -ra sizes <<< "$spec"; fit
     fi
-    body=$own${V[*]}${blink[*]}
+    body=$own$foot${V[*]}${blink[*]}
     if [ "$body" != "$last" ]; then
       last=$body; dot=●; out=$'\033[?2026h'
       # 边框占满整高,内容从最上面往下排:对话多一个少一个,上面和边框都不跟着动
@@ -128,10 +131,11 @@ show_pane() {
       for ((i = 0; i < rows; i++)); do
         out+=$'\033['"$((i + 2));1H"
         if [ "$i" -ge ${#V[@]} ]; then out+="$B│              │$N"
-        elif [ "${V[i]}" = "${L[1]:-}" ]; then out+="$B├$flat┤$N"
+        elif [ -n "${L[1]:-}" ] && [[ ${V[i]} == "${L[1]}"* ]]; then   # 分隔线后面跟着这一段的标题(两个字),居中嵌进线里
+          title=${V[i]#"${L[1]}"}; out+="$B├──── $T$title$B ────┤$N"
         else out+="$B│$N${V[i]}$B│$N"; fi
       done
-      out+=$'\033['"$((rows + 2));1H$B╰$flat╯$N"
+      out+=$'\033['"$((rows + 2));1H$B╰${foot:-$flat}$B╯$N"
       printf '%s\033[?2026l' "$out"
     fi
     if [ "$at" = 0 ]; then read -r -t 0.5 -u 7; else read -r -t 2 -u 7; fi
