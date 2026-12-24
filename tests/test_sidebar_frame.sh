@@ -57,8 +57,11 @@ for ms, past in ((415, [1] * 10), (415, [1] * 9 + [0]), (1400, [1, 0, 0]), (Fals
     line = re.sub(r"\033\[[0-9;]*m", "", line); print(q.SIGNAL.index(line[0]), line[1:].split())
 m.net, m.history = {"BJ": 415}, {"BJ": [1]}
 for link, color in ((True, q.GREEN), (False, q.YELLOW)):
-    m.link = link; line = m.net_line("BJ", 600, 1000)
+    m.link = {"BJ": link, "CF": None}; line = m.net_line("BJ", 600, 1000)
     assert q.width(line) == 14 and q.c(color, "ᵀ") in line
+assert "ᵀ" not in m.net_line("CF", 200, 800)
+assert q.ping_hosts({"SIDEBAR_PING": "a", "SIDEBAR_PING2": "second.lan"}) == {"BJ": "a", "seco": "second.lan"} and list(q.ping_hosts({"SIDEBAR_PING": "a", "SIDEBAR_PING2": "x"})) == ["BJ", "x"]
+assert q.ping_hosts({"SIDEBAR_PING": "", "SIDEBAR_PING2": ""}) == {}
 print("角标")
 P
 )

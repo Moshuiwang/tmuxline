@@ -70,7 +70,8 @@ Claude 慢在读日志文件。tz 是机械盘，读写常是瓶颈，不能随�
 | GitHub | 137–217 ms | 走得更远 |
 
 - 北京：ping 自己在北京的机器，主机名填在本机 `tmuxline.conf` 的 `SIDEBAR_PING`，不写进仓库。
-- 国际：Google 和 Cloudflare（产品负责人定），每分钟各取一次 `www.google.com/generate_204`、`www.cloudflare.com/cdn-cgi/trace`，不登录。能看出外网通不通、本地出口卡不卡；远处线路变慢不一定看得出。**不访问 Claude。**
+- 另一台自己的机器：同样 ping，主机名填 `SIDEBAR_PING2`。12-24 产品负责人用它换掉了 Google。
+- 国际：Cloudflare，每分钟取一次 `www.cloudflare.com/cdn-cgi/trace`，不登录。能看出外网通不通、本地出口卡不卡；远处线路变慢不一定看得出。**不访问 Claude。**
 
 **断电恢复和现有窗口**（独立 tmux 实测）：
 

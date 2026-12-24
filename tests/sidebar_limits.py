@@ -47,39 +47,29 @@ for used, left, age, name in cases:
 
 # 对话名字也取极端值
 Q = q.Attention
-for name, index in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["3", "12", "123", "Mb", "M"]):
-    for state, old in (("asking", 0), ("approval", 99999), ("your_turn", 10**7), ("your_turn", 700)):
+for name, index, mark in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["3", "12", "123", "Mb", "M"], ["", "\u00b9", "\u2079\u207a"]):
+    for state, old in (("asking", 0), ("approval", 99999), ("your_turn", 10**7), ("your_turn", 700), ("working", 0), ("working", 99999), ("background", 500)):
         table = {"@1": q.Window(index, name, "s", 1)}
-        work, todo, _ = Q.lines(table, [q.Talk("claude", "s", "@1", "%1", state, NOW - old, False, 0, "", "", "")], NOW)
-        if work or len(todo) != 1:
-            bad.append((f"对话 {index}{name} {state}", str(work), len(todo)))
+        todo, _ = Q.lines(table, [q.Talk("claude", "s", "@1", "%1", state, NOW - old, False, 0, mark, "", "")], NOW)
+        if len(todo) != 1 or mark not in clean(todo[0]):
+            bad.append((f"对话 {index}{name}{mark} {state}", str(todo), len(todo)))
         for line in todo:
-            check(f"对话 {index}{name} {state}", line)
-
-for n in (1, 6, 7, 8, 14, 15, 30, 200):   # 很多窗口同时在干活:最多两行,写出来的加上 +几个 = 总数
-    for mark in ("", "\u00b9", "\u2079\u207a"):
-        table = {f"@{i}": q.Window(str(i + 1) if i < 20 else "Mab"[:2 + i % 2], "x", "s", i) for i in range(n)}
-        work, *_ = Q.lines(table, [q.Talk("claude", str(i), f"@{i}", f"%{i}", "working", NOW, True, 0, mark, "", "") for i in range(n)], NOW)
-        words = clean(" ".join(work)).split()
-        rest = int(words.pop()[1:]) if words[-1].startswith("+") else 0
-        if len(work) > 2 or len(words) + rest != n:
-            bad.append((f"在干活 {n}{mark}", clean(" ".join(work)), len(words) + rest))
-        for line in work:
-            check(f"在干活 {n}", line)
+            check(f"对话 {index}{name}{mark} {state}", line)
 
 for name in NAMES + ["", "🇹🇿tz", "👀" * 9, "很长的会话名字啊啊"]:
     for up in ("", "1M", "23H", "100Y"):
         check(f"会话 {name} {up}", q.head_line(name, up))
 
-# 按窗口编号排;去留次序:卡住 → 没看过 → 看过;看过的灰点;同一窗口别处已列就不重复;没提过问的不列;后台还在跑的和在干活的一排
+# 按窗口编号排;去留次序:卡住 → 没看过 → 看过 → 在干活 → 后台还在跑;一个窗口只写最要紧的;没提过问的不列;刚停下 5 秒内当还在干活
 def talk(i, state, old, seen=False, asked=True):
     return q.Talk("claude", f"{i}-{old}", f"@{i}", f"%{i}", state, NOW - old, seen, 0, "", "", "", asked)
-table = {f"@{i}": q.Window(str(i), "w", "x", str(i)) for i in range(1, 9)}
-work, todo, ranks = Q.lines(table, [talk(1, "your_turn", 900, True), talk(2, "your_turn", 60), talk(3, "asking", 30), talk(4, "your_turn", 9000, asked=False),
-                             talk(5, "background", 10), talk(6, "working", 10), talk(6, "your_turn", 99, True), talk(2, "your_turn", 500, True),
-                             talk(7, "your_turn", 9999, True)], NOW)
-got = [clean(x).split(":")[0].strip() for x in todo], ranks, [clean(x).strip() for x in work], [i for i, x in enumerate(todo) if q.c(q.DIM, "\u25cf") in x]
-if got != (["\u25cf 1", "\u25cf 2", "? 3", "\u25cf 7"], [3, 1, 0, 2], ["5 6"], [0, 3]):
+table = {f"@{i}": q.Window(str(i), "w", "x", str(i)) for i in range(1, 10)}
+todo, ranks = Q.lines(table, [talk(1, "your_turn", 900, True), talk(2, "your_turn", 60), talk(3, "asking", 30), talk(4, "your_turn", 9000, asked=False),
+                              talk(5, "background", 10), talk(6, "working", 10), talk(6, "your_turn", 99, True), talk(2, "working", 500),
+                              talk(7, "your_turn", 9999, True), talk(8, "your_turn", 2), talk(9, "unknown", 50)], NOW)
+got = [clean(x).split(":")[0].strip() for x in todo], ranks, [next(k for k in ("RED", "YELLOW", "DIM", "BLUE") if x.startswith(q.c(getattr(q, k), clean(x)[0]))) for x in todo]
+if got != (["\u25cf 1", "\u25cf 2", "? 3", "\u25cf 5", "\u25cf 6", "\u25cf 7", "\u25cf 8"], ["3", "1", "0", "6", "4b", "2", "5b"],
+           ["DIM", "YELLOW", "RED", "BLUE", "BLUE", "DIM", "BLUE"]):
     bad.append(("对话顺序", str(got), 0))
 
 # 看没看过:十分钟内按过键的客户端,眼前的窗口才算在看;窗口名里有 | 也不错位
@@ -116,8 +106,8 @@ for v in (0, 9, 99, 100):
             check(f"机器 {v}% {t}°", line)
 for ms in (False, 1, 999, 1000, 9999, 10000, 99999, 10**7):
     for link in (None, True, False):
-        m.link = link
-        for name in ("BJ", "GGL", "CF"):
+        for name in ("BJ", "WWWW", "CF"):
+            m.link = {name: link}
             m.net, m.history = {name: ms}, {name: [1]}
             check(f"延迟 {ms}", m.net_line(name, 600, 1000))
 

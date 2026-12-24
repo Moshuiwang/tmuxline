@@ -3,7 +3,7 @@
 
 - 额度只读状态栏已有的缓存,不查接口。
 - 要你管的对话读 Claude 自己记的会话状态,不加钩子、不耗额度,不读对话内容。
-- 延迟每分钟测一次:ping 北京,对 Google 和 Cloudflare 各一问一答。
+- 延迟每分钟测一次:ping 本机配置里写的两台机器(北京、另一台),对 Cloudflare 一问一答。
 - 所有侧栏都关掉后自己退出(侧栏运行时对 readers 文件持共享锁,拿得到独占锁就说明没人看了)。
 用法:quota-sidebar-collect.py <运行目录>    常驻
      quota-sidebar-collect.py --once       打印一幅就退出(测试用,不测延迟)
@@ -41,15 +41,16 @@ RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#585b70"   # LINE 与 quota-sidebar.sh 的边框同色
 DOT = "#585b70"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
+BLUE = "#89b4fa"   # 在干活的点,与 quota-sidebar.sh 里闪的那个同色
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#cba6f7"   # AGY 用紫色,与底部一致;绿色只留给「正常」
 
 SIGNAL = "\U000f08bf\U000f08bc\U000f08bd\U000f08be"   # 信号塔:空、1 格、2 格、3 格
-WORLD = {"GGL": ("www.google.com", "/generate_204"), "CF": ("www.cloudflare.com", "/cdn-cgi/trace")}
+WORLD = {"CF": ("www.cloudflare.com", "/cdn-cgi/trace")}
 
 DEFAULTS = {
     "TIMEZONE": "UTC", "USED_YELLOW": 50, "USED_RED": 80, "STALE_DIM": 1800,
     "SIDEBAR_CLAUDE": "Claude", "SIDEBAR_CODEX": "Codex", "SIDEBAR_CODEX2": "Codex 2", "SIDEBAR_AGY": "AGY",
-    "SIDEBAR_PING": "",
+    "SIDEBAR_PING": "", "SIDEBAR_PING2": "",
 }
 
 
@@ -65,13 +66,20 @@ def load_conf():
                 if isinstance(conf[key], int):
                     if re.fullmatch(r"0|[1-9][0-9]{0,5}", value):
                         conf[key] = int(value)
-                elif value or key == "SIDEBAR_PING":
+                elif value or key.startswith("SIDEBAR_PING"):
                     conf[key] = "".join(ch for ch in value if ch.isprintable())[:40]
     except (OSError, UnicodeDecodeError):
         pass
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]*", conf["SIDEBAR_PING"]):
-        conf["SIDEBAR_PING"] = ""
+    for key in ("SIDEBAR_PING", "SIDEBAR_PING2"):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]*", conf[key]):
+            conf[key] = ""
     return conf
+
+
+def ping_hosts(conf):
+    """侧栏上的名字 → 要 ping 的机器。第一台固定叫 BJ,第二台用主机名的前 4 个字。"""
+    hosts = {conf["SIDEBAR_PING2"][:4]: conf["SIDEBAR_PING2"], "BJ": conf["SIDEBAR_PING"]}
+    return {name: hosts[name] for name in sorted(hosts, key=lambda x: x != "BJ") if hosts[name]}
 
 
 def printable(text):
@@ -96,19 +104,6 @@ def width(text):
 
 def ends(left, right=""):
     return left + " " * max(0, W - width(left) - width(right)) + right
-
-
-def pack(words, rows):
-    """把几个词排成最多 rows 行,放不下的在末尾写 +几个。"""
-    for keep in range(len(words), -1, -1):
-        lines = [""]
-        for word in words[:keep] + ([c(DIM, f"+{len(words) - keep}")] if keep < len(words) else []):
-            if lines[-1] and width(lines[-1]) + 1 + width(word) > W:
-                lines.append("")
-            lines[-1] += (" " if lines[-1] else "") + word
-        if len(lines) <= rows:
-            break
-    return [ends(x) for x in lines if x]
 
 
 def cut(text, room):
@@ -289,7 +284,7 @@ class Machine:
         self.io_prev = self.io_now()
         self.now = 0, 0, None, 0, None   # 处理器%、内存%、等硬盘%、硬盘空间%、温度
         self.net = {}       # 名字 → 毫秒;False 不通;没有这个名字 = 还没测完
-        self.link = None    # 北京那条线:True 走 Tailscale 直连,False 走 Tailscale 绕中转,None 不走 Tailscale
+        self.link = {}      # ping 的那几台,名字 → True 走 Tailscale 直连,False 走 Tailscale 绕中转,None 或没有 = 不走 Tailscale
         self.history = {}   # 名字 → 最近 10 次各成功了几成
         self.net_at = 0
         self.net_thread = None
@@ -393,27 +388,26 @@ class Machine:
             pass
         return None
 
-    def measure_net(self, host):
+    def measure_net(self, hosts):
         def run(name, measure, *args):
             ms, good = measure(*args)
             self.history[name] = (self.history.get(name, []) + [good])[-10:]
             self.net[name] = ms
 
         targets = [(name, self.ask, *where) for name, where in WORLD.items()]
-        if host:
-            targets.append(("BJ", self.ping, host))
+        targets += [(name, self.ping, host) for name, host in hosts.items()]
         jobs = [threading.Thread(target=run, args=t, daemon=True) for t in targets]
         for job in jobs:
             job.start()
         for job in jobs:
             job.join()
-        self.link = self.tailscale_link(host) if host else None   # 放在 ping 之后问,这时线路是刚用过的
+        self.link = {name: self.tailscale_link(host) for name, host in hosts.items()}   # 放在 ping 之后问,这时线路是刚用过的
 
-    def tick_net(self, host):
+    def tick_net(self, hosts):
         if time.monotonic() - self.net_at >= NET_EVERY or not self.net_at:
             if self.net_thread is None or not self.net_thread.is_alive():
                 self.net_at = time.monotonic()
-                self.net_thread = threading.Thread(target=self.measure_net, args=(host,), daemon=True)
+                self.net_thread = threading.Thread(target=self.measure_net, args=(hosts,), daemon=True)
                 self.net_thread.start()
 
     def net_line(self, name, yellow, red):
@@ -427,7 +421,7 @@ class Machine:
             right = c(RED, "断")
         else:
             right = c(level(ms, yellow, red), f"{ms}ms" if ms < 1000 else f"{min(ms, 99900) / 1000:.1f}s")
-        mark = c(GREEN if self.link else YELLOW, "\u1d40") if name == "BJ" and self.link is not None else ""
+        mark = c(GREEN if self.link[name] else YELLOW, "\u1d40") if self.link.get(name) is not None else ""
         return ends(c((RED, RED, YELLOW, GREEN)[bars], SIGNAL[bars]) + " " + c(MUTED, name) + mark, right)
 
     def read(self):
@@ -444,8 +438,7 @@ class Machine:
             ends(c(level(disk, 80, 90, MUTED), "\U000f02ca") + c(level(io or 0, 20, 50, TEXT), "  --" if io is None else percent(io)),
                  c("#fab387", "\U000f050f") + c(level(temp or 0, 75, 85, TEXT), t)),
         ]
-        if conf["SIDEBAR_PING"]:
-            out.append(self.net_line("BJ", 600, 1000))
+        out += [self.net_line(name, 600, 1000) for name in ping_hosts(conf)]
         out += [self.net_line(name, 200, 800) for name in WORLD]
         return out
 
@@ -464,7 +457,7 @@ SHELL_WAIT = 600   # 说完后后台命令挂满这么久还没停,就当作轮�
 
 class Attention:
     """读 Claude 自己记的会话状态(~/.claude/sessions/<进程号>.json,官方没写明格式,字段不对就当没有),
-    分成:在干活(只写编号)、在问你、等你批准、说完了轮到你(没看过黄点,看过灰点)。看没看过按 tmux 里有没有切到那个窗口算,记在 <运行目录>/seen.json。"""
+    分成:在干活(蓝点闪)、说完了但后台还在跑(蓝点不闪)、在问你、等你批准、说完了轮到你(没看过黄点,看过灰点)。看没看过按 tmux 里有没有切到那个窗口算,记在 <运行目录>/seen.json。"""
 
     def __init__(self, folder, write=True):
         self.path = f"{folder}/seen.json" if folder else None
@@ -602,33 +595,29 @@ class Attention:
 
     @staticmethod
     def lines(table, talks, now):
-        """侧栏上的 (在干活的编号最多两行, 要你管的每个一行、按窗口编号排, 每行的去留次序),只画 Claude。
-        去留次序:放不下时号大的先收起;卡住的最小,然后没看过的、看过的,同类里等得久的小。"""
-        stuck, turn, old, work = [], [], [], {}
+        """侧栏上的 (每个对话一行、按窗口编号排, 每行的去留次序)。只画 Claude;一个窗口里有几个对话就写最要紧的那个。
+        去留次序:放不下时号大的先收起。红 ?! 卡住 < 黄 没看过 < 灰 看过 < 蓝 在干活、后台还在跑;同类里等得久的小。
+        次序后面带 b 的,侧栏让它的点闪。"""
+        best, marks = {}, {}
         for x in talks:
-            if x.agent != "claude":
+            if x.agent != "claude" or x.state == "unknown" or x.state == "your_turn" and not x.asked:
                 continue
-            if x.state in ("asking", "approval"):
-                stuck.append((x.since, "!" if x.state == "approval" else "?", x.window))
-            elif x.state in ("working", "background"):
-                work[x.window] = work.get(x.window) or x.mark
-            elif x.state == "your_turn" and x.asked and now - x.since >= 5:
-                (old if x.seen else turn).append((x.since, YELLOW, x.window))
-        busy = {wid for _, _, wid in stuck + turn} | set(work)
-        old = [x for x in {wid: (at, DIM, wid) for at, _, wid in sorted(old, reverse=True)}.values() if x[2] not in busy]
+            marks[x.window] = marks.get(x.window) or x.mark
+            level = {"asking": 0, "approval": 0, "working": 2, "background": 3}.get(x.state, 4 if x.seen else 1)
+            if x.state == "your_turn" and now - x.since < 5:
+                level = 2   # 刚停下先当还在干活,接着又动起来时点不来回变
+            best[x.window] = min(best.get(x.window, (9,)), (level, x.since, "!" if x.state == "approval" else "?" if level == 0 else "\u25cf"))
         order = list(table)
-        words = []
-        for wid in sorted(work, key=order.index):
-            words.append(c(TEXT, table[wid].label) + (c(AGY, work[wid]) if work[wid] else ""))
-        out = []
-        rows = sorted(enumerate(sorted(stuck) + sorted(turn) + sorted(old)), key=lambda x: order.index(x[1][2]))
-        for _, (at, kind, wid) in rows:
-            label, name = table[wid][:2]
-            age = ago(int(now - at)).rstrip("前")
-            mark, color = (kind, RED) if kind in "?!" else ("\u25cf", kind)
-            out.append(ends(c(color, mark) + " " + c(MUTED, label + ":") + c(TEXT, cut(name, W - 4 - width(label) - width(age))),
+        rank = {wid: i for i, wid in enumerate(sorted(best, key=lambda wid: ((0, 1, 3, 4, 2)[best[wid][0]], best[wid])))}
+        out, ranks = [], []
+        for wid in sorted(best, key=order.index):
+            (level, at, dot), (label, name) = best[wid], table[wid][:2]
+            age, mark = ago(int(now - at)).rstrip("前"), marks[wid]
+            name = cut(name, W - 4 - width(label) - width(age) - width(mark))
+            out.append(ends(c((RED, YELLOW, BLUE, BLUE, DIM)[level], dot) + " " + c(MUTED, label + ":") + c(TEXT, name) + (c(AGY, mark) if mark else ""),
                             c(DIM, age)))
-        return pack(words, 2), out, [rank for rank, _ in rows]
+            ranks.append(f"{rank[wid]}{'b' if level == 2 else ''}")
+        return out, ranks
 
 
 # ---------- 给别的程序读的接口 ----------
@@ -656,7 +645,7 @@ def report(conf, machine, people, attention, table, talks, now):
     for name, past in machine.history.items():
         ms = machine.net.get(name)
         net.append({"name": name, "ok": bool(ms), "ms": ms or None, "success_percent": round(sum(past) * 100 / len(past)),
-                    "via": {True: "tailscale_direct", False: "tailscale_relay"}.get(machine.link) if name == "BJ" else None})
+                    "via": {True: "tailscale_direct", False: "tailscale_relay"}.get(machine.link.get(name))})
     windows = []
     for x in talks:
         w = table[x.window]
@@ -706,14 +695,14 @@ def head_line(name, up):
     return left + c(LINE, "─" * (W - width(left) - width(right))) + right
 
 
-def frame_text(now, heads, machine, blocks, work, todo, ranks):
-    """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、在干活几行、要你管几行、每个账号「全部行数/去掉标尺后行数」;
-    第二行:分隔线;然后五段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行;要你管的每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
+def frame_text(now, heads, machine, blocks, todo, ranks):
+    """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、对话几行、每个账号「全部行数/去掉标尺后行数」;
+    第二行:分隔线;然后四段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行;对话每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
     heads = [f"{pane} {pad(line)}" for pane, line in sorted(heads.items())]
     todo = [f"{rank} {pad(line)}" for rank, line in zip(ranks, todo)]
-    sizes = [len(heads), len(machine), len(work), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
+    sizes = [len(heads), len(machine), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
     sizes = " ".join(str(x) for x in sizes)
-    body = "".join(pad(x) + "\n" for x in [c(LINE, "─" * W), *heads, *machine, *sum(blocks, []), *work, *todo])
+    body = "".join(pad(x) + "\n" for x in [c(LINE, "─" * W), *heads, *machine, *sum(blocks, []), *todo])
     return f"{now} {zlib.crc32((sizes + body).encode())} {sizes}\n{body}"
 
 
@@ -740,10 +729,10 @@ def once(folder):
     if folder:
         print(json.dumps(report(conf, machine, people, attention, table, talks, now), ensure_ascii=False))
         return
-    work, todo, _ = Attention.lines(table, talks, now)
+    todo, _ = Attention.lines(table, talks, now)
     sep = [c(LINE, "─" * W)]
     quota = sum(([""] + b for b in quota_blocks(conf, people, now)), [])[1:]
-    print("\n".join(pad(x) for x in machine.lines(conf) + sep + quota + (sep + work + todo if work or todo else [])))
+    print("\n".join(pad(x) for x in machine.lines(conf) + sep + quota + (sep + todo if todo else [])))
 
 
 def main():
@@ -767,7 +756,7 @@ def main():
         if up_at is None or time.monotonic() - up_at > 300:
             up, up_at = uptime(), time.monotonic()
         set_timezone(conf)
-        machine.tick_net(conf["SIDEBAR_PING"])
+        machine.tick_net(ping_hosts(conf))
         machine.read()
         for _ in range(TICK // 2):   # 机器状态 6 秒一次;对话状态 2 秒一次,这样扫一眼就切走也算看过
             now = int(time.time())

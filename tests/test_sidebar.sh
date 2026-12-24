@@ -85,12 +85,14 @@ ses() { # $1=窗口 $2=状态 $3=等什么 $4=几秒前
   printf '{"kind":"interactive","sessionId":"%s","tmux":"A:%s.%s","status":"%s","waitingFor":"%s","statusUpdatedAt":%s000,"promptedAt":1}' "$1" "$wid" "$pane" "$2" "$3" $(($(date +%s) - $4)) > "$TMP/sessions/$pid.json"
 }
 todo() { side | sed '1,/^─/d' | sed '1,/^─/d' | sed 's/  *$//; /^─*$/d' | tr -s ' ' | tr '\n' '|'; }
-wait_for todo "" "没有要管的,整块不显示"
+wait_for todo "" "没有对话,整块不显示"
 ses w2 waiting "input needed" 130; wait_for todo "? 2:w2 2m|" "在问你"
 ses w2 waiting "permission prompt" 130; wait_for todo "! 2:w2 2m|" "等你批准"
-ses w2 shell "" 130; wait_for todo "2|" "后台还在跑,只写编号"
-$T set -p -t A:w2.1 @claude_sub_mark ✦³; ses w2 busy "" 0; wait_for todo "2³|" "在干活,带子代理个数"
-ses w2 idle "" 60; wait_for todo "2³|" "说完了但子代理还在跑,算在干活"; $T set -pu -t A:w2.1 @claude_sub_mark
+ses w2 shell "" 130; wait_for todo "● 2:w2 2m|" "后台还在跑"
+wait_for "box -e | grep -a w2 | grep -ac '38;2;137;180;250m●'" 1 "后台还在跑:蓝点"; sleep 2.3; chk "$(side | grep -c "^● 2:w2")" 1 "后台还在跑:不闪"
+$T set -p -t A:w2.1 @claude_sub_mark ✦³; ses w2 busy "" 0; wait_for todo "● 2:w2³ 0m|" "在干活,带子代理个数"; wait_for todo "○ 2:w2³ 0m|" "在干活:点在闪"; wait_for todo "● 2:w2³ 0m|" "在干活:闪回来"
+wait_for "box -e | grep -a w2 | grep -ac '38;2;137;180;250m○'" 1 "闪的时候仍是蓝色"
+ses w2 idle "" 60; wait_for todo "● 2:w2³ 1m|" "说完了但子代理还在跑"; $T set -pu -t A:w2.1 @claude_sub_mark
 sleep 1; ses w2 idle "" 0; sleep 4; wait_for todo "● 2:w2 0m|" "做完了没看"
 wait_for "box -e | grep -a w2 | grep -ac '38;2;228;179;94m●'" 1 "没看过:黄点"
 $T select-window -t A:w2; sleep 2.5; $T select-window -t A:w1; wait_for todo "● 2:w2 0m|" "切过去看过:还列着"
@@ -120,7 +122,7 @@ chk "$(stat -c %a "$TMP/run/status.json" "$TMP/run/frame" | tr '\n' ' ')" "600 6
 blank() { side | sed '1d;/^─*$/d' | sed '/^? /,$d' | grep -c '^ *$'; }
 chk "$(blank)" 3 "放得下:账号之间有空行"
 rulers() { side | grep -c '^[57F][•·∣]'; }; R41=$(rulers)
-$U resize-window -t o -x 159 -y 32; wait_for "blank; side | grep -c '^? 2:w2'" "0
+$U resize-window -t o -x 159 -y 31; wait_for "blank; side | grep -c '^? 2:w2'" "0
 1" "放不下:先去掉空行,对话还在"; chk "$(rulers)" "$R41" "去掉空行:标尺一条不少"
 $U resize-window -t o -x 159 -y 24; wait_for "side | grep -c '^? 2:w2'" 0 "窗口矮:先不列对话"
 chk "$(side | grep -c ^󰋊) $(side | grep -c '^Claude\|^Codex\|^AGY')" "1 4" "窗口矮:服务器状态和四个账号都在"
