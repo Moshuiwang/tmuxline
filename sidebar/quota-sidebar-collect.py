@@ -35,7 +35,7 @@ RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#45475a"
 DOT = "#585b70"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
-CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#a6e3a1"
+CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#cba6f7"   # AGY 用紫色,与底部一致;绿色只留给「正常」
 
 SIGNAL = "\U000f08bf\U000f08bc\U000f08bd\U000f08be"   # 信号塔:空、1 格、2 格、3 格
 WORLD = {"GGL": ("www.google.com", "/generate_204"), "CF": ("www.cloudflare.com", "/cdn-cgi/trace")}
