@@ -1,0 +1,31 @@
+# 状态栏额度段的本机配置。复制成 ~/.claude/tmuxline.conf 后修改,保存后约 2 秒生效,不用重启。
+# 写法:名字=值。删掉某行、或数字写错,就用默认值(下面写的都是默认值)。
+
+# 重置时间按哪个时区显示,北京时间写 Asia/Shanghai
+TIMEZONE=UTC
+# 1 显示重置时间,0 不显示
+SHOW_RESET=1
+
+# 第 1 行、第 2 行右侧放哪些账号,按顺序:codex agy claude,空格隔开;不写的就不显示
+ROW1=codex
+ROW2=agy claude
+
+# 已用到百分之几变黄、变红
+USED_YELLOW=50
+USED_RED=80
+
+# 7 天额度:预计到重置时会用超过百分之几,才显示「→ 预测」
+WEEK_PRED_SHOW=100
+# 5 小时额度平时隐藏:已用到百分之几,或预计会用到百分之几,才显示
+H5_SHOW_USED=80
+H5_SHOW_PRED=90
+
+# AGY 的 Gm(普通 Gemini)已用到百分之几才显示
+AGY_GM_SHOW=5
+# AGY 已用到百分之几才显示重置时间,0 为一直显示
+AGY_RESET_SHOW=0
+
+# 多少秒查一次额度(最少 60)
+POLL_EVERY=300
+# 数据多少秒没更新就变灰
+STALE_DIM=1800

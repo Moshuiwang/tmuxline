@@ -23,7 +23,7 @@
 #     预测 > WEEK_PRED_SHOW% 才显示箭头和预测,否则只显示已用%(2026-12-12 起)。
 #     取较高者的用意:停一天不会塌成「没风险」(回落到周平均),猛干一天当天就能报出来。上限 999。
 #     重置时刻一直显示(2026-12-12 试过按需显示,使用者习惯随时看到,当天改回),显示为 `周四 07:00`;
-#     时区读 ~/.claude/tmux-timezone 第一行(不入库,如 Asia/Shanghai),没有这个文件按 UTC;
+#     时区、阈值、每行放谁等可在 ~/.claude/tmuxline.conf 改(不入库,样例见仓库 claude/tmuxline.conf.example),没有这个文件用下面的默认值;
 #     相邻周桶重置相差 ≤ SAME_RESET 秒视为同一窗口,只显示一次;不显示距重置倒计时。
 #     AGY 的 `3p`(Claude&GPT)与 `Ar`(Argon)常显;`Gm`(普通 Gemini Flash/Pro)在已用 ≥ AGY_GM_SHOW%(默认 5%)或前两者缺失时才显。
 #   5h 平时隐藏:按最近 RATE_WIN 秒的燃速外推到重置时刻,预测 ≥ H5_SHOW_PRED 或已用 ≥ H5_SHOW_USED 才出现;
@@ -57,8 +57,7 @@ ONLY=$1                   # codex | claude | agy | top | bottom | 空=全部
 CLIENT=$2                 # 可选:tmux 客户端 tty,给了就按窗口标签剩下的空间逐级精简(见 fit_avail)
 
 DIR=${TMUX_CLAUDE_DIR:-$HOME/.claude}
-TZ=; [ -r "$DIR/tmux-timezone" ] && read -r TZ < "$DIR/tmux-timezone"
-export TZ="${TZ:-UTC}"    # 显示用时区,每台机器自己定
+CONF="$DIR/tmuxline.conf"
 API="$DIR/tmux-claude-usage-api.dat"
 OLD="$DIR/tmux-claude-usage.dat"
 HIST="$DIR/tmux-claude-usage-5h.hist"
@@ -100,6 +99,29 @@ AGY_BG="#362c47";   AGY_FG="#a6c98b";   AGY_DIM="#b4a4cc";   AGY_MID="#e4b35e"; 
 CODEX_STALE=86400
 AGY_STALE=86400
 WD=(_ 一 二 三 四 五 六 日)
+
+USED_YELLOW=50; USED_RED=80 # 已用百分比到多少变黄 / 变红
+SHOW_RESET=1       # 0 = 不显示重置时刻和距重置时长
+ROW1="codex"; ROW2="agy claude" # 两行右侧各放哪些账号,按顺序
+
+# --- 本机配置:只认下面列出的名字,数字项写错就用默认值;不当脚本执行 ---
+CONF_TZ=UTC
+if [ -r "$CONF" ]; then
+  while IFS='=' read -r k v || [ -n "$k" ]; do
+    v=${v%%#*}; read -r k <<< "$k"; read -r v <<< "$v"
+    case $k in
+      TIMEZONE) [ -n "$v" ] && CONF_TZ=$v ;;
+      ROW1|ROW2) printf -v "$k" '%s' "$v" ;;
+      SHOW_RESET) [[ $v = [01] ]] && SHOW_RESET=$v ;;
+      POLL_EVERY) [[ $v =~ ^[1-9][0-9]{1,5}$ ]] && [ "$v" -ge 60 ] && POLL_EVERY=$v ;;
+      USED_YELLOW|USED_RED|WEEK_PRED_SHOW|H5_SHOW_USED|H5_SHOW_PRED|AGY_GM_SHOW|AGY_RESET_SHOW|STALE_DIM)
+        [[ $v =~ ^(0|[1-9][0-9]{0,5})$ ]] && printf -v "$k" '%s' "$v" ;;
+    esac
+  done < "$CONF"
+  [ $((POLL_EVERY * 3)) -gt "$API_STALE" ] && API_STALE=$((POLL_EVERY * 3))   # 查得慢时别把正常数据当过期
+  H5_KEEP_PRED=$((H5_SHOW_PRED > 10 ? H5_SHOW_PRED - 10 : 0))
+fi
+export TZ="$CONF_TZ"
 
 if [ -n "$TMUX_CLAUDE_NOW" ]; then now=$TMUX_CLAUDE_NOW; else printf -v now '%(%s)T' -1; fi
 isnum() { [[ $1 =~ ^[0-9]+$ ]]; }
@@ -176,7 +198,7 @@ for v in h5p d7p fbp d7k d7l fbk fbl; do x=${!v}; x=${x%%.*}; isnum "$x" || x=-;
 for v in h5r d7r fbr; do x=${!v}; { isnum "$x" && [ "$x" -gt "$now" ]; } || x=-; printf -v "$v" '%s' "$x"; done
 
 # --- 小工具(都写全局变量,不起子进程:本脚本每 2 秒跑一次) ---
-pct_col()  { if [ "$1" -ge 80 ]; then col=$C_R; elif [ "$1" -ge 50 ]; then col=$C_Y; else col=$C_G; fi; }
+pct_col()  { if [ "$1" -ge "$USED_RED" ]; then col=$C_R; elif [ "$1" -ge "$USED_YELLOW" ]; then col=$C_Y; else col=$C_G; fi; }
 pred_col() { if [ "$1" -ge 120 ]; then col=$C_R; elif [ "$1" -ge 100 ]; then col=$C_Y; else col=$C_DIM; fi; }
 fmt_left() { # $1=秒 → left="5d15h" / "3h0m" / "12m"
   local s=$1 d h m; [ "$s" -lt 0 ] && s=0
@@ -224,7 +246,7 @@ week_pred() { # $1=已用% $2=重置 epoch $3=24h燃速(%/周,或 -) $4=上周�
 out=""
 # 排版约定:每一项以一个空格开头;宽松排版每项再带一个结尾空格(项间两格),紧凑排版不带、整块末尾由 end_block 补一个。
 # NORESET=1 时(放不下,见 fit_avail)不显示重置时刻 / 距重置时长。LOOSE=1 宽松排版,0 紧凑排版。
-NORESET=0
+NORESET=$((1 - SHOW_RESET))
 set_layout() { # $1=排版档 → G=标签与数字间隔 ARW=箭头 PW=有预测时已用值后缀 TL=项尾
   # 1 宽松(项间两格)/ 2 宽松但项间一格 / 0 紧凑。Fable 任何档都写作 F。
   LOOSE=$1
@@ -418,14 +440,18 @@ render() { # 按 ONLY 渲染,结果在 out
   out=""; render_codex "$CODEX_DIR";  codex_out=$out
   out=""; render_codex "$CODEX2_DIR"; codex2_out=$out
   join_segs "$codex_out" "$codex2_out"; codex_out=$out
+  local want n segs=()
   out=""; render_agy;    agy_out=$out
   case $ONLY in
     codex)  out=$codex_out ;;
     claude) out=$claude_out ;;
     agy)    out=$agy_out ;;
-    top)    out=$codex_out ;;
-    bottom) join_segs "$agy_out" "$claude_out" ;;
-    *)      join_segs "$codex_out" "$agy_out" "$claude_out" ;;
+    *)
+      case $ONLY in top) want=$ROW1 ;; bottom) want=$ROW2 ;; *) want="$ROW1 $ROW2" ;; esac
+      for n in $want; do
+        case $n in codex) segs+=("$codex_out") ;; agy) segs+=("$agy_out") ;; claude) segs+=("$claude_out") ;; esac
+      done
+      join_segs "${segs[@]}" ;;
   esac
   [ -n "$out" ] && out+="#[default]"
 }

@@ -34,9 +34,9 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | `systemd/tmuxline-*.service/.timer` | `~/.config/systemd/user/` | 存档定时器(开机 3 分钟后起每分钟一次)与开机恢复任务;需要用户级服务常驻(`loginctl enable-linger`),**按机器单独启用**,见下文 |
 | `tests/` | — | `tests/run.sh` 跑全部测试(bash 燃速函数 / 渲染器 / CPU 内存段 / PATH 里 tmux 与服务端版本不符 / codex & agy 侧 python),不碰真实数据 |
 
-运行期数据(`*.dat` / `*.hist` / `*.state` / `*.last` / `*.lock`)与每台机器自己的 `~/.claude/statusline-host`、`~/.claude/tmux-session-name`、`~/.claude/tmux-timezone` 留在原位,不入库。
+运行期数据(`*.dat` / `*.hist` / `*.state` / `*.last` / `*.lock`)与每台机器自己的 `~/.claude/statusline-host`、`~/.claude/tmux-session-name`、`~/.claude/tmuxline.conf` 留在原位,不入库。
 
-额度重置时刻的时区:`echo Asia/Shanghai > ~/.claude/tmux-timezone`,下次刷新(2 秒)即生效;没有这个文件按 UTC。
+额度段的时区、显示阈值、颜色分界、每行放哪些账号、查询间隔都在 `~/.claude/tmuxline.conf` 改,约 2 秒生效,不用改代码:`cp claude/tmuxline.conf.example ~/.claude/tmuxline.conf`。没有这个文件用默认值。
 
 ## 安装
 
