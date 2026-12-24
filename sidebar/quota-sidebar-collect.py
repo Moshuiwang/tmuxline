@@ -164,10 +164,7 @@ def accounts(conf, now):
         r = row or [0] + [None] * 14
         # 三个周额度只放用得最多的;已过重置时刻的不参与比较
         best = max(range(3), key=lambda i: (-1 if r[3 + 2 * i] is None or (r[4 + 2 * i] or 0) <= now else r[3 + 2 * i]))
-        name = conf["SIDEBAR_AGY"]
-        if r[3 + 2 * best] is not None:
-            name += " " + ("3p", "Ar", "Gm")[best]
-        add(name, AGY, row, r[1:3], r[3 + 2 * best:5 + 2 * best])
+        add(conf["SIDEBAR_AGY"], AGY, row, r[1:3], r[3 + 2 * best:5 + 2 * best])
     return out
 
 
