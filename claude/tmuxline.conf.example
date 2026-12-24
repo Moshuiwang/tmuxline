@@ -30,8 +30,8 @@ POLL_EVERY=300
 # 数据多少秒没更新就变灰
 STALE_DIM=1800
 
-# 额度侧栏(Ctrl-a b)里各账号的名字,空格后面的靠右显示,如 Claude 20x
-SIDEBAR_CLAUDE=Claude          # 也可写用户名加套餐,如 Zhang 20x
+# 额度侧栏(Ctrl-a b)里各账号的名字,空格后面的靠右显示,如 Claude Ultra
+SIDEBAR_CLAUDE=Claude          # 也可写用户名加套餐,如 Zhang Ultra
 SIDEBAR_CODEX=Codex
 SIDEBAR_CODEX2=Codex 2
 SIDEBAR_AGY=AGY
