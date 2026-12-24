@@ -37,4 +37,17 @@ chk "$(grep -c -- '--已重置' <<< "$out")" 1 "已过重置时刻,旧数作废"
 chk "$(grep -c '没数据' <<< "$out")" 1 "超过 24 小时算没数据"
 chk "$(grep -c '25%    --' <<< "$out")" 1 "缺重置时刻写 --"
 data
+# 信号塔:看最近 10 次通了几成
+net=$(python3 - "$ROOT/sidebar/quota-sidebar-collect.py" <<'P'
+import importlib.util, re, sys
+spec = importlib.util.spec_from_file_location("q", sys.argv[1]); q = importlib.util.module_from_spec(spec); spec.loader.exec_module(q)
+m = q.Machine()
+for ms, past in ((415, [1] * 10), (415, [1] * 9 + [0]), (1400, [1, 0, 0]), (False, [0, 0]), (None, None)):
+    m.net, m.history = ({"BJ": ms}, {"BJ": past}) if past else ({}, {})
+    line = m.net_line("BJ", 600, 1000)
+    assert q.width(line) == 11
+    line = re.sub(r"\033\[[0-9;]*m", "", line); print(q.SIGNAL.index(line[0]), line[1:].split())
+P
+)
+chk "$(tr '\n' ' ' <<< "$net")" "3 ['BJ', '415ms'] 2 ['BJ', '415ms'] 1 ['BJ', '1.4s'] 0 ['BJ', '断'] 0 ['BJ', '…'] " "信号塔格数和延迟"
 exit $fail

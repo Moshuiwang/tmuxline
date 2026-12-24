@@ -2,7 +2,7 @@
 """额度侧栏的后台:全机只跑一份,每 5 秒把整幅画面写成文件,各窗口的侧栏照着显示。
 
 - 额度只读状态栏已有的缓存,不查接口。
-- 延迟每分钟测一次:ping 北京,对 Google 的测网地址一问一答。
+- 延迟每分钟测一次:ping 北京,对 Google 和 Cloudflare 各一问一答。
 - 所有侧栏都关掉后自己退出(侧栏运行时对 readers 文件持共享锁,拿得到独占锁就说明没人看了)。
 用法:quota-sidebar-collect.py <运行目录>    常驻
      quota-sidebar-collect.py --once       打印一幅就退出(测试用,不测延迟)
@@ -33,6 +33,9 @@ TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#45475a"
 DOT = "#585b70"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#a6e3a1"
+
+SIGNAL = "\U000f08bf\U000f08bc\U000f08bd\U000f08be"   # 信号塔:空、1 格、2 格、3 格
+WORLD = {"GGL": ("www.google.com", "/generate_204"), "CF": ("www.cloudflare.com", "/cdn-cgi/trace")}
 
 DEFAULTS = {
     "TIMEZONE": "UTC", "USED_YELLOW": 50, "USED_RED": 80, "STALE_DIM": 1800,
@@ -218,7 +221,8 @@ def quota_blocks(conf, now):
 class Machine:
     def __init__(self):
         self.cpu_prev = self.cpu_now()
-        self.net = {"bj": None, "world": None}   # None 还没测完;False 不通;数字为毫秒
+        self.net = {}       # 名字 → 毫秒;False 不通;没有这个名字 = 还没测完
+        self.history = {}   # 名字 → 最近 10 次各成功了几成
         self.net_at = 0
         self.net_thread = None
 
@@ -261,41 +265,52 @@ class Machine:
                 continue
         return None
 
+    @staticmethod
+    def ping(host):
+        """ping 三次,返回 (平均毫秒或 False, 通了几成)。"""
+        try:
+            out = subprocess.run(["ping", "-n", "-q", "-c", "3", "-W", "2", host], capture_output=True,
+                                 text=True, timeout=12, env={**os.environ, "LC_ALL": "C"}).stdout
+        except (OSError, subprocess.SubprocessError):
+            return False, 0
+        avg = re.search(r"= [\d.]+/([\d.]+)/", out)
+        loss = re.search(r"([\d.]+)% packet loss", out)
+        if not avg or not loss:
+            return False, 0
+        return max(1, round(float(avg.group(1)))), 1 - float(loss.group(1)) / 100
+
+    @staticmethod
+    def ask(host, path):
+        """一问一答两次,取较快的(不量建连接,见 product.md)。"""
+        conn = http.client.HTTPSConnection(host, timeout=4)
+        times = []
+        try:
+            conn.connect()
+            for _ in range(2):
+                start = time.monotonic()
+                conn.request("GET", path, headers={"User-Agent": "quota-sidebar"})
+                conn.getresponse().read()
+                times.append((time.monotonic() - start) * 1000)
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            conn.close()
+        return (max(1, round(min(times))) if times else False), len(times) / 2
+
     def measure_net(self, host):
-        def beijing():
-            value = False
-            if host:
-                try:
-                    r = subprocess.run(["ping", "-n", "-q", "-c", "3", "-W", "2", host], capture_output=True,
-                                       text=True, timeout=12, env={**os.environ, "LC_ALL": "C"})
-                    m = re.search(r"= [\d.]+/([\d.]+)/", r.stdout)
-                    value = round(float(m.group(1))) if m else False
-                except (OSError, subprocess.SubprocessError):
-                    pass
-            self.net["bj"] = value
+        def run(name, measure, *args):
+            ms, good = measure(*args)
+            self.history[name] = (self.history.get(name, []) + [good])[-10:]
+            self.net[name] = ms
 
-        def world():
-            # 量一问一答,不量建连接(见 product.md);第一次问答含准备时间,取较快的一次
-            conn = http.client.HTTPSConnection("www.google.com", timeout=4)
-            times = []
-            try:
-                conn.connect()
-                for _ in range(2):
-                    start = time.monotonic()
-                    conn.request("GET", "/generate_204", headers={"User-Agent": "quota-sidebar"})
-                    conn.getresponse().read()
-                    times.append((time.monotonic() - start) * 1000)
-            except (OSError, http.client.HTTPException):
-                pass
-            finally:
-                conn.close()
-            self.net["world"] = max(1, round(min(times))) if times else False
-
-        jobs = [threading.Thread(target=f, daemon=True) for f in (beijing, world)]
-        for j in jobs:
-            j.start()
-        for j in jobs:
-            j.join()
+        targets = [(name, self.ask, *where) for name, where in WORLD.items()]
+        if host:
+            targets.append(("BJ", self.ping, host))
+        jobs = [threading.Thread(target=run, args=t, daemon=True) for t in targets]
+        for job in jobs:
+            job.start()
+        for job in jobs:
+            job.join()
 
     def tick_net(self, host):
         if time.monotonic() - self.net_at >= NET_EVERY or not self.net_at:
@@ -304,15 +319,18 @@ class Machine:
                 self.net_thread = threading.Thread(target=self.measure_net, args=(host,), daemon=True)
                 self.net_thread.start()
 
-    @staticmethod
-    def net_line(label, ms, yellow, red):
-        if ms is None:
-            right = c(DIM, "…")
-        elif ms is False:
+    def net_line(self, name, yellow, red):
+        """信号塔看最近 10 次通了几成,数字看这次多快。"""
+        ms, past = self.net.get(name), self.history.get(name)
+        if not past:
+            return ends(c(DIM, SIGNAL[0]) + " " + c(MUTED, name), c(DIM, "…"))
+        good = sum(past) / len(past)
+        bars = 3 if good >= 0.95 else 2 if good >= 0.7 else 1 if good > 0 else 0
+        if ms is False:
             right = c(RED, "断")
         else:
             right = c(level(ms, yellow, red), f"{ms}ms" if ms < 1000 else f"{ms / 1000:.1f}s")
-        return ends(c(MUTED, label), right)
+        return ends(c((RED, RED, YELLOW, GREEN)[bars], SIGNAL[bars]) + " " + c(MUTED, name), right)
 
     def lines(self, conf):
         cpu, mem, disk, temp = self.cpu(), self.memory(), self.disk(), self.temperature()
@@ -324,8 +342,8 @@ class Machine:
                  c("#fab387", "\U000f050f") + c(level(temp or 0, 75, 85, TEXT), t)),
         ]
         if conf["SIDEBAR_PING"]:
-            out.append(self.net_line("北京", self.net["bj"], 600, 1000))
-        out.append(self.net_line("国际", self.net["world"], 200, 800))
+            out.append(self.net_line("BJ", 600, 1000))
+        out += [self.net_line(name, 200, 800) for name in WORLD]
         return out
 
 
@@ -373,13 +391,15 @@ def main():
         return   # 已经有一份在跑
     readers = open(f"{folder}/readers", "a")
     time.sleep(0.3)
+    shown = False
     while True:
         machine.tick_net(load_conf()["SIDEBAR_PING"])
         now = int(time.time())
         write_frames(folder, now, frames(machine, now))
         for _ in range(TICK):
             time.sleep(1)
-            if None in machine.net.values() and machine.net_thread and not machine.net_thread.is_alive():
+            if not shown and machine.net_thread and not machine.net_thread.is_alive():
+                shown = True   # 第一次测完马上显示,不等下一轮
                 break
         try:
             fcntl.flock(readers, fcntl.LOCK_EX | fcntl.LOCK_NB)
