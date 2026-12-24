@@ -26,7 +26,7 @@ chk "$(grep -oE '[0-9]+% +[今明一二三四五六日] ?[0-9:]+$' <<< "$out" | 
 chk "$(grep -oE '[0-9]+h[0-9]+m$|[0-9]+m$' <<< "$out" | tr '\n' ' ')" "6m 1h32m 5h0m 3h42m " "5 小时额度写还剩多久"
 for at in "1798110000:今19:00" "1798130000:明00:33" "1798652582:四01:43"; do
   echo "$NOW - - 50 ${at%%:*} - - - - - -" > "$TMP/c/tmux-claude-usage-api.dat"
-  chk "$(once | grep -m1 ' 50% ' | grep -oE '[^ ]+$')" "${at#*:}" "重置时刻写法 ${at#*:}"
+  chk "$(once | sed '1,/─/d' | grep -m1 ' 50% ' | grep -oE '[^ ]+$')" "${at#*:}" "重置时刻写法 ${at#*:}"
 done; data
 data; echo "$((NOW - 2820)) 31 1798109000 85 1798308000 50 1798308000 239 97 182 39" > "$TMP/c/tmux-claude-usage-api.dat"
 echo "$((NOW - 90000)) 41 1798122960 0 - - - 30 1798460244 - - - - 273 0" > "$TMP/a/tmux-agy-usage.dat"
