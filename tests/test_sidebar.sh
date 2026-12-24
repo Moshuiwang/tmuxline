@@ -45,7 +45,9 @@ W1=$($T display -p -t A:w1 '#{window_id}'); box() { $T capture-pane -p $1 -t "$W
 wait_for "side | grep -c ^[57][•·∣]" 8 "侧栏里有画面"
 up=$(bash "$ROOT/claude/tmux-uptime.sh"); first() { box | head -n1; }
 wait_for first "╭ A ─────── $up ╮" "标题嵌在上边框:会话名和开机多久"
-chk "$(box | tail -n1)" "╰──────────────╯" "下边框在最底"
+foot() { box | tail -n1; }; clock() { [ "$(foot)" = "╰────── $(TZ=Asia/Shanghai date +%H:%M) ─╯" ]; echo $?; }
+wait_for clock 0 "下边框在最底,右边是现在几点(按配置的时区)"
+chk "$(box | grep -c '^├──── 额度 ────┤$') $(box | grep -c '会话 ────┤$')" "1 0" "额度有标题;没有对话时不写会话标题"
 chk "$(box | sed '1d;$d' | grep -vc '^[│├].*[│┤]$')" 0 "左右边框每行都有"
 $T rename-session -t A "改名"; wait_for first "╭ 改名 ──── $up ╮" "会话改名跟着变"
 $T rename-session -t 改名 "名字特别长的会话abc"; wait_for first "╭ 名字特别  $up ╮" "会话名太长:截短,开机时长还在"
@@ -84,9 +86,10 @@ ses() { # $1=窗口 $2=状态 $3=等什么 $4=几秒前
   local pid pane wid; read -r pid pane wid < <($T list-panes -t "A:$1" -F '#{pane_pid} #{pane_id} #{window_id}' | head -n1)
   printf '{"kind":"interactive","sessionId":"%s","tmux":"A:%s.%s","status":"%s","waitingFor":"%s","statusUpdatedAt":%s000,"promptedAt":1}' "$1" "$wid" "$pane" "$2" "$3" $(($(date +%s) - $4)) > "$TMP/sessions/$pid.json"
 }
-todo() { side | sed '1,/^─/d' | sed '1,/^─/d' | sed 's/  *$//; /^─*$/d' | tr -s ' ' | tr '\n' '|'; }
+todo() { side | sed '1,/^──── 会话/d' | sed '$d' | sed 's/  *$//; /^─*$/d' | tr -s ' ' | tr '\n' '|'; }
 wait_for todo "" "没有对话,整块不显示"
 ses w2 waiting "input needed" 130; wait_for todo "? 2:w2 2m|" "在问你"
+chk "$(box | grep -c '^├──── 会话 ────┤$')" 1 "有对话时写会话标题"
 ses w2 waiting "permission prompt" 130; wait_for todo "! 2:w2 2m|" "等你批准"
 ses w2 shell "" 130; wait_for todo "● 2:w2 2m|" "后台还在跑"
 wait_for "box -e | grep -a w2 | grep -ac '38;2;137;180;250m●'" 1 "后台还在跑:蓝点"; sleep 2.3; chk "$(side | grep -c "^● 2:w2")" 1 "后台还在跑:不闪"
@@ -119,7 +122,7 @@ wait_for "api '.windows[0] | [.label,.state,.needs_you,.blocked,.window_name] | 
 chk "$(api '[.accounts[].id] | join(" ")')" "claude codex codex2 agy" "接口:四个账号"
 chk "$(api '.accounts[0].limits[1] | [.id,.used_percent,.remaining_percent,.window_seconds] | map(tostring) | join(" ")')" "7d 85 15 604800" "接口:额度数字"
 chk "$(stat -c %a "$TMP/run/status.json" "$TMP/run/frame" | tr '\n' ' ')" "600 600 " "接口文件只有自己能读"
-blank() { side | sed '1d;/^─*$/d' | sed '/^? /,$d' | grep -c '^ *$'; }
+blank() { side | sed '1d;$d' | sed '/^? /,$d' | grep -c '^ *$'; }
 chk "$(blank)" 3 "放得下:账号之间有空行"
 rulers() { side | grep -c '^[57F][•·∣]'; }; R41=$(rulers)
 $U resize-window -t o -x 159 -y 31; wait_for "blank; side | grep -c '^? 2:w2'" "0
