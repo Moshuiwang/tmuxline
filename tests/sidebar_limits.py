@@ -50,23 +50,23 @@ att = q.Attention(None)
 att.since = 0
 for name, index in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["3", "12", "123", "Mb", "M"]):
     for status, why, old in (("waiting", "input needed", 0), ("waiting", "permission prompt", 99999), ("idle", "", 10**7), ("idle", "", 700)):
-        att.windows = lambda i=index, n=name: ({"@1": (i, n)}, {}, set())
-        att.sessions = lambda s=status, w=why, o=old: iter([("s", "@1", "%1", s, w, NOW - o, True)])
-        for line in att.lines(NOW):
+        att.windows = lambda i=index, n=name: ({"@1": q.Window(i, n, "s", 1)}, {}, set())
+        att.sessions = lambda s=status, w=why, o=old: iter([("s", "@1", "%1", s, w, NOW - o, True, "", "")])
+        for line in q.Attention.lines(*att.scan(NOW), NOW):
             check(f"对话 {index}{name} {status}", line)
 
 for n in (1, 6, 7, 30):   # 很多窗口同时在干活
     for mark in ("", "\u00b9", "\u2079\u207a"):
-        att.windows = lambda: ({f"@{i}": (str(i) if i < 20 else "Ma", "x") for i in range(n)}, {f"%{i}": mark for i in range(n) if mark}, set())
-        att.sessions = lambda: iter([(str(i), f"@{i}", f"%{i}", "busy", "", NOW, True) for i in range(n)])
-        for line in att.lines(NOW):
+        att.windows = lambda: ({f"@{i}": q.Window(str(i) if i < 20 else "Ma", "x", "s", i) for i in range(n)}, {f"%{i}": mark for i in range(n) if mark}, set())
+        att.sessions = lambda: iter([(str(i), f"@{i}", f"%{i}", "busy", "", NOW, True, "", "") for i in range(n)])
+        for line in q.Attention.lines(*att.scan(NOW), NOW):
             check(f"在干活 {n}", line)
 
 # 溢出:账号名和套餐从 0 到 40 个字,限额 0 到 6 条,账号 1 到 8 个;名字至少要剩 1 个字,不能整个消失
 for n, left, right in itertools.product((0, 1, 4, 5, 8, 13, 14, 15, 40), ("x", "长"), ("", "Plus", "Standard", "Enterprise", "企业版超长套餐名")):
     for stale, limits in itertools.product((0, 86000), range(7)):
-        row = [((left * n + " " + right).strip(), q.CLAUDE, NOW - stale,
-                [q.Limit("57FAG3"[i], 100, NOW + 6 * 86400, 7 * 86400, True) for i in range(limits)])]
+        row = [q.Account("a", (left * n + " " + right).strip(), q.CLAUDE, NOW - stale,
+                [q.Limit("x", "57FAG3"[i], 100, NOW + 6 * 86400, 7 * 86400, True, True) for i in range(limits)])]
         with_ = q.accounts
         q.accounts = lambda conf, now: row * 8
         blocks = q.quota_blocks(q.load_conf(), NOW)

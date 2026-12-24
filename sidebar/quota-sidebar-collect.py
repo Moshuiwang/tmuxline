@@ -7,6 +7,7 @@
 - 所有侧栏都关掉后自己退出(侧栏运行时对 readers 文件持共享锁,拿得到独占锁就说明没人看了)。
 用法:quota-sidebar-collect.py <运行目录>    常驻
      quota-sidebar-collect.py --once       打印一幅就退出(测试用,不测延迟)
+     quota-sidebar-collect.py --json <运行目录>  打印一次接口内容就退出(没有侧栏开着时由 quota-sidebar status 调用)
 测试用环境变量:TMUX_CLAUDE_DIR、TMUX_CODEX_STATE_DIR、TMUX_AGY_STATE_DIR、TMUX_CLAUDE_NOW(与状态栏脚本同名同义)。
 """
 
@@ -69,6 +70,10 @@ def load_conf():
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]*", conf["SIDEBAR_PING"]):
         conf["SIDEBAR_PING"] = ""
     return conf
+
+
+def printable(text):
+    return "".join(ch for ch in text if ch.isprintable())
 
 
 # ---------- 排版 ----------
@@ -136,26 +141,26 @@ def read_row(path, columns):
     return row + [None] * (columns - len(row))
 
 
-# 一条限额:label 标尺开头的字,used 已用%,reset 重置时刻,span 窗口长度,number 要不要单独写一行数字。
-# 账号有几条限额就给几条,没有的(used 为 None)不画;加一种限额只要在 accounts 里多给一条。
-Limit = collections.namedtuple("Limit", "label used reset span number")
+# 一条限额:id 给接口用;label 标尺开头的字;used 已用%;reset 重置时刻;span 窗口长度;number 单独写一行数字;show 侧栏上画不画。
+# 账号有几条限额就给几条,加一种限额只要在 accounts 里多给一条。
+Limit = collections.namedtuple("Limit", "id label used reset span number show")
+Account = collections.namedtuple("Account", "id name color ts limits")   # ts 为 None 表示没数据
 
 
-def limit(label, used, reset, now, span, number=True):
+def limit(id_, label, used, reset, now, span, number=True, show=True):
     if reset is not None and reset - now > 8 * DAY:   # 离谱的时刻当作缺失
         reset = None
-    return Limit(label, used, reset, span, number)
+    return Limit(id_, label, used, reset, span, number, show)
 
 
 def accounts(conf, now):
-    """返回 [(名字, 颜色, 时刻, [Limit])];时刻为 None 表示没数据。"""
     out = []
 
-    def add(name, color, row, limits):
+    def add(id_, name, color, row, limits):
         if row is None or now - row[0] > DAY:
-            out.append((name, color, None, []))
+            out.append(Account(id_, name, color, None, []))
         else:
-            out.append((name, color, row[0], [x for x in limits if x.used is not None]))
+            out.append(Account(id_, name, color, row[0], [x for x in limits if x.used is not None]))
 
     api = read_row(f"{CLAUDE_DIR}/tmux-claude-usage-api.dat", 11)
     old = read_row(f"{CLAUDE_DIR}/tmux-claude-usage.dat", 5)
@@ -163,11 +168,12 @@ def accounts(conf, now):
     if old and (api is None or (now - api[0] > 900 and old[0] > api[0])):   # 接口数据过期时用 Claude 自己写的那份,取较新的
         row = old + [None] * 6
     r = row or [0] + [None] * 10
-    add(conf["SIDEBAR_CLAUDE"], CLAUDE, row, [limit("5", *r[1:3], now, 5 * HOUR), limit("7", *r[3:5], now, 7 * DAY),
-                                              limit("F", *r[5:7], now, 7 * DAY, False)])
+    add("claude", conf["SIDEBAR_CLAUDE"], CLAUDE, row, [
+        limit("5h", "5", *r[1:3], now, 5 * HOUR), limit("7d", "7", *r[3:5], now, 7 * DAY),
+        limit("7d_fable", "F", *r[5:7], now, 7 * DAY, number=False)])
 
-    for name, folder, home in ((conf["SIDEBAR_CODEX"], CODEX_DIR, ".codex"),
-                               (conf["SIDEBAR_CODEX2"], CODEX_DIR + "-2", ".codex-2")):
+    for id_, name, folder, home in (("codex", conf["SIDEBAR_CODEX"], CODEX_DIR, ".codex"),
+                                    ("codex2", conf["SIDEBAR_CODEX2"], CODEX_DIR + "-2", ".codex-2")):
         row = read_row(f"{folder}/tmux-codex-usage.dat", 7)
         if row is None and not os.path.exists(f"{HOME}/{home}/auth.json"):
             continue   # 这台机器没登录这个账号
@@ -175,16 +181,17 @@ def accounts(conf, now):
         h5 = r[1:3]
         if h5[0] is not None and h5 == r[3:5]:   # 老数据把 7 天误写成 5 小时,与状态栏同样处理
             h5 = [None, None]
-        add(name, CODEX, row, [limit("5", *h5, now, 5 * HOUR), limit("7", *r[3:5], now, 7 * DAY)])
+        add(id_, name, CODEX, row, [limit("5h", "5", *h5, now, 5 * HOUR), limit("7d", "7", *r[3:5], now, 7 * DAY)])
 
     row = read_row(f"{AGY_DIR}/tmux-agy-usage.dat", 15)
     if row or os.path.exists(AGY_DIR):
         r = row or [0] + [None] * 14
         # 三个周额度(3p / Ar / Gm)只画用过的;只有一个就标 7,多个用首字母区分,数字写用得最多的那个
-        weeks = [(label, r[i], r[i + 1]) for label, i in (("3", 3), ("A", 5), ("G", 7)) if r[i] and r[i + 1] is not None]
-        top = max(weeks, key=lambda x: (x[2] > now, x[1]), default=None)
-        weeks = [limit(w[0] if len(weeks) > 1 else "7", w[1], w[2], now, 7 * DAY, w is top) for w in weeks]
-        add(conf["SIDEBAR_AGY"], AGY, row, [limit("5", *r[1:3], now, 5 * HOUR)] + weeks)
+        weeks = [("7d_3p", "3", r[3], r[4]), ("7d_ar", "A", r[5], r[6]), ("7d_gm", "G", r[7], r[8])]
+        used = [w for w in weeks if w[2] and w[3] is not None]
+        top = max(used, key=lambda w: (w[3] > now, w[2]), default=None)
+        add("agy", conf["SIDEBAR_AGY"], AGY, row, [limit("5h", "5", *r[1:3], now, 5 * HOUR)] + [
+            limit(w[0], w[1] if len(used) > 1 else "7", w[2], w[3], now, 7 * DAY, w is top, w in used) for w in weeks])
     return out
 
 
@@ -242,7 +249,8 @@ class Block(list):
 
 def quota_blocks(conf, now):
     blocks = []
-    for name, color, ts, limits in accounts(conf, now):
+    for _, name, color, ts, limits in accounts(conf, now):
+        limits = [x for x in limits if x.show]
         left, _, right = name.partition(" ")
         if ts is None:
             blocks.append(Block([ends(bold(c(DIM, cut(left, W - 7))), c(RED, "没数据"))]))
@@ -263,6 +271,7 @@ def quota_blocks(conf, now):
 class Machine:
     def __init__(self):
         self.cpu_prev = self.cpu_now()
+        self.now = 0, 0, 0, None   # 处理器%、内存%、硬盘%、温度
         self.net = {}       # 名字 → 毫秒;False 不通;没有这个名字 = 还没测完
         self.link = None    # 北京那条线:True 走 Tailscale 直连,False 走 Tailscale 绕中转,None 不走 Tailscale
         self.history = {}   # 名字 → 最近 10 次各成功了几成
@@ -324,7 +333,7 @@ class Machine:
 
     @staticmethod
     def ask(host, path):
-        """一问一答两次,取较快的(不量建连接,见 product.md)。"""
+        """一问一答两次,取较快的(不量建连接,见 prd.md)。"""
         conn = http.client.HTTPSConnection(host, timeout=4)
         times = []
         try:
@@ -390,8 +399,11 @@ class Machine:
         mark = c(GREEN if self.link else YELLOW, "\u1d40") if name == "BJ" and self.link is not None else ""
         return ends(c((RED, RED, YELLOW, GREEN)[bars], SIGNAL[bars]) + " " + c(MUTED, name) + mark, right)
 
+    def read(self):
+        self.now = self.cpu(), self.memory(), self.disk(), self.temperature()
+
     def lines(self, conf):
-        cpu, mem, disk, temp = self.cpu(), self.memory(), self.disk(), self.temperature()
+        cpu, mem, disk, temp = self.now
         t = "  --" if temp is None else percent(temp).replace("%", "°")
         out = [
             ends(c("#89b4fa", "\U000f061a") + c(level(cpu, 80, 90, TEXT), percent(cpu)),
@@ -407,13 +419,20 @@ class Machine:
 
 # ---------- 要你管的对话 ----------
 
+PANE_FORMAT = ("P|#{window_id}|#{session_id}|#{window_index}|#{pane_id}|#{@claude_sub_mark}|#{@claude_subs}|"
+               "#{@codex_state}|#{@codex_since}|#{@agy_state}|#{@agy_since}|#{s/[|]/ /:session_name}|#{window_name}")
+Window = collections.namedtuple("Window", "label name session index")
+# state:working 在干活 / background 说完了、后台命令或子代理还在跑 / asking 在问你 / approval 等你批准 / your_turn 说完了轮到你 / unknown
+Talk = collections.namedtuple("Talk", "agent id window pane state since seen subagents mark title cwd")
+
+
 class Attention:
     """读 Claude 自己记的会话状态(~/.claude/sessions/<进程号>.json,官方没写明格式,字段不对就当没有),
     分成:在干活(只写编号)、在问你、等你批准、说完了你还没看过的。看没看过按 tmux 里有没有切到那个窗口算,记在 <运行目录>/seen.json。"""
 
-    def __init__(self, folder):
+    def __init__(self, folder, write=True):
         self.path = f"{folder}/seen.json" if folder else None
-        self.jump = None
+        self.write, self.jump, self.panes = write, None, {}
         self.since, self.seen = time.time(), {}   # 第一次启动之前就做完的,不算没看
         try:
             with open(self.path, encoding="utf-8") as f:
@@ -429,7 +448,7 @@ class Attention:
                 self.tmux = os.readlink(exe)
 
     def save(self):
-        if self.path:
+        if self.path and self.write:
             with open(self.path + ".tmp", "w", encoding="utf-8") as f:
                 json.dump({"since": self.since, "seen": self.seen}, f)
             os.replace(self.path + ".tmp", self.path)
@@ -441,20 +460,21 @@ class Attention:
             return {}, {}, set()
         try:
             out = subprocess.run([self.tmux, "-S", self.sock, "list-panes", "-a", "-F",
-                                  "P|#{window_id}|#{session_id}|#{window_index}|#{pane_id}|#{@claude_sub_mark}|#{s/[|]/ /:session_name}|#{window_name}",
+                                  PANE_FORMAT,
                                   ";", "list-clients", "-F", "C|#{window_id}|#{client_activity}"],
                                  capture_output=True, text=True, timeout=3).stdout
         except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
             return {}, {}, set()
-        rows = [line.split("|", 7) for line in out.splitlines()]
-        panes = [x for x in rows if x[0] == "P" and len(x) == 8]
+        rows = [line.split("|", 12) for line in out.splitlines()]
+        panes = [x for x in rows if x[0] == "P" and len(x) == 13]
+        self.panes = {x[4]: x for x in panes}
         subs = {x[4]: x[5].lstrip("\u2726") or "\u00b9" for x in panes if x[5]}
-        wins = {(x[2], x[1]): (x[6], int(x[3]), x[7]) for x in panes}
+        wins = {(x[2], x[1]): (x[11], int(x[3]), x[12]) for x in panes}
         count = collections.Counter(sid for sid, _ in wins)
         main = count.most_common(1)[0][0] if count else None
         table, jump = {}, ""
         letters = iter("abcdefghijklm")   # n、o、p 是 tmux 自带的键
-        for (sid, wid), (_, index, name) in sorted(wins.items(), key=lambda x: (x[0][0] != main, x[1])):
+        for (sid, wid), (session, index, name) in sorted(wins.items(), key=lambda x: (x[0][0] != main, x[1])):
             if wid in table:   # 几个会话共用的窗口只列一次
                 continue
             label = str(index)
@@ -462,8 +482,8 @@ class Attention:
                 letter = next(letters, "")
                 label = "M" + letter
                 jump += f"{letter} {sid}:{wid}\n" if letter else ""
-            table[wid] = (label, "".join(ch for ch in name if ch.isprintable()))
-        if self.path and jump != self.jump:
+            table[wid] = Window(label, printable(name), printable(session), index)
+        if self.path and self.write and jump != self.jump:
             with open(self.path + ".jump", "w", encoding="utf-8") as f:
                 f.write(jump)
             os.replace(self.path + ".jump", os.path.dirname(self.path) + "/jump")
@@ -487,14 +507,16 @@ class Attention:
                 window = re.search(r":(@[0-9]+)\.(%[0-9]+)$", d["tmux"])
                 if d["kind"] == "interactive" and sock == self.sock and window:
                     yield str(d["sessionId"]), window.group(1), window.group(2), d["status"], d.get("waitingFor") or "", \
-                        float(d["statusUpdatedAt"]) / 1000, bool(d.get("promptedAt"))
+                        float(d["statusUpdatedAt"]) / 1000, bool(d.get("promptedAt")), \
+                        printable(str(d.get("name") or "")), printable(str(d.get("cwd") or ""))
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
 
-    def lines(self, now):
+    def scan(self, now):
+        """返回 ({窗口: Window}, [Talk])。Claude 读它自己的记录;Codex 和 AGY 只有状态栏钩子写的在忙 / 停下,给接口用,侧栏不画。"""
         table, subs, looking = self.windows()
-        stuck, turn, work, alive, changed = [], [], {}, set(), False
-        for sid, wid, pane, status, why, at, asked in self.sessions():
+        talks, alive, changed = [], set(), False
+        for sid, wid, pane, status, why, at, asked, title, cwd in self.sessions():
             alive.add(sid)
             if wid not in table:
                 continue
@@ -502,22 +524,48 @@ class Attention:
                 changed |= self.seen.get(sid, 0) < at
                 self.seen[sid] = now
             if status == "waiting":
-                stuck.append((at, "!" if re.search("permission|sandbox|worker", why) else "?", wid))
-            elif status in ("busy", "shell") or pane in subs:   # shell = 说完了,后台还有命令在跑
-                busy, mark = work.get(wid, (False, ""))
-                work[wid] = (busy or status != "shell", mark or subs.get(pane, ""))
-            elif status == "idle" and asked and now - at >= 5 and at > max(self.since, self.seen.get(sid, 0)):
-                turn.append((at, "\u25cf", wid))
+                state = "approval" if re.search("permission|sandbox|worker", why) else "asking"
+            elif status == "busy":
+                state = "working"
+            elif status == "shell" or status == "idle" and pane in subs:
+                state = "background"
+            else:
+                state = "your_turn" if status == "idle" else "unknown"
+            seen = not asked or at <= max(self.since, self.seen.get(sid, 0))
+            row = self.panes.get(pane)
+            talks.append(Talk("claude", sid, wid, pane, state, at, seen, len(row[6].split()) if row else 0,
+                              subs.get(pane, ""), title, cwd))
         if set(self.seen) - alive:
             self.seen, changed = {k: v for k, v in self.seen.items() if k in alive}, True
         if changed:
             self.save()
+        for pane, row in self.panes.items():
+            for agent, status, at in (("codex", row[7], row[8]), ("agy", row[9], row[10])):
+                if status and row[1] in table:
+                    talks.append(Talk(agent, None, row[1], pane, {"busy": "working", "wait": "your_turn"}.get(status, "unknown"),
+                                      float(at) if at.isdigit() else None, None, None, "", "", ""))
+        return table, talks
+
+    @staticmethod
+    def lines(table, talks, now):
+        """侧栏上的几行,只画 Claude。"""
+        stuck, turn, work = [], [], {}
+        for x in talks:
+            if x.agent != "claude":
+                continue
+            if x.state in ("asking", "approval"):
+                stuck.append((x.since, "!" if x.state == "approval" else "?", x.window))
+            elif x.state in ("working", "background"):
+                busy, mark = work.get(x.window, (False, ""))
+                work[x.window] = (busy or x.state == "working" or bool(x.mark), mark or x.mark)
+            elif x.state == "your_turn" and not x.seen and now - x.since >= 5:
+                turn.append((x.since, "\u25cf", x.window))
         # 在干活的只写编号,一行排不下就换行;放在最上面,地方不够时先省下面的
         out, line = [], ""
         order = list(table)
         for wid in sorted(work, key=order.index):
             busy, mark = work[wid]
-            word = c(TEXT if busy else DIM, table[wid][0]) + (c(AGY, mark) if mark else "")
+            word = c(TEXT if busy else DIM, table[wid].label) + (c(AGY, mark) if mark else "")
             if line and width(line) + 1 + width(word) > W:
                 out.append(ends(line))
                 line = ""
@@ -525,7 +573,7 @@ class Attention:
         if line:
             out.append(ends(line))
         for at, mark, wid in sorted(stuck) + sorted(turn):
-            label, name = table[wid]
+            label, name = table[wid][:2]
             age = ago(int(now - at)).rstrip("前")
             color = YELLOW if mark == "\u25cf" else RED
             out.append(ends(c(color, mark) + " " + c(MUTED, label + ":") + c(TEXT, cut(name, W - 4 - width(label) - width(age))),
@@ -533,40 +581,91 @@ class Attention:
         return out
 
 
+# ---------- 给别的程序读的接口 ----------
+
+def report(conf, machine, table, talks, now):
+    """quota-sidebar status 的内容,字段说明见 sidebar/interface.md。只加字段不改含义;非改不可时 schema 加 1。"""
+    def limit_row(x):
+        passed = x.reset is not None and x.reset <= now
+        left = None if x.reset is None or passed else int(x.reset - now)
+        elapsed = None if left is None else max(0, min(100, round((x.span - left) * 100 / x.span)))
+        used = None if passed else x.used
+        return {"id": x.id, "used_percent": used, "remaining_percent": None if used is None else max(0, 100 - used),
+                "resets_at": x.reset, "resets_in_seconds": left, "reset_passed": passed, "window_seconds": x.span,
+                "elapsed_percent": elapsed, "ahead_percent": None if used is None or elapsed is None else used - elapsed}
+
+    people = []
+    for a in accounts(conf, now):
+        name, _, plan = a.name.partition(" ")
+        rows = [limit_row(x) for x in a.limits]
+        people.append({"id": a.id, "name": name, "plan": plan, "updated_at": a.ts,
+                       "age_seconds": None if a.ts is None else int(now - a.ts),
+                       "stale": a.ts is None or now - a.ts > conf["STALE_DIM"], "limits": rows})
+    cpu, mem, disk, temp = machine.now
+    net = []
+    for name, past in machine.history.items():
+        ms = machine.net.get(name)
+        net.append({"name": name, "ok": bool(ms), "ms": ms or None, "success_percent": round(sum(past) * 100 / len(past)),
+                    "via": {True: "tailscale_direct", False: "tailscale_relay"}.get(machine.link) if name == "BJ" else None})
+    windows = []
+    for x in talks:
+        w = table[x.window]
+        windows.append({"agent": x.agent, "state": x.state, "needs_you": x.state in ("asking", "approval", "your_turn"),
+                        "blocked": x.state in ("asking", "approval"), "seen": x.seen,
+                        "since": None if x.since is None else int(x.since),
+                        "seconds": None if x.since is None else max(0, int(now - x.since)), "subagents": x.subagents,
+                        "label": w.label, "tmux_session": w.session, "window_index": w.index, "window_name": w.name,
+                        "window_id": x.window, "pane_id": x.pane, "session_id": x.id, "title": x.title, "cwd": x.cwd})
+    return {"schema": 1, "generated_at": now, "accounts": people, "windows": windows,
+            "host": {"cpu_percent": cpu, "memory_percent": mem, "disk_percent": disk, "temperature_c": temp}, "network": net}
+
+
 # ---------- 画面 ----------
 
-def frame(machine, attention, now):
-    """三段:机器网络、各账号(几行,去掉标尺后几行)、对话。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
-    conf = load_conf()
+def set_timezone(conf):
     if os.environ.get("TZ") != conf["TIMEZONE"]:
         os.environ["TZ"] = conf["TIMEZONE"]
         time.tzset()
-    return machine, quota_blocks(conf, now), attention.lines(now)
 
 
 def pad(line):
     return line + " " * max(0, W - width(line))
 
 
-def write_frame(folder, now, parts):
-    """第一行:时刻、机器几行、对话几行、每个账号「全部行数/去掉标尺后行数」;第二行:分隔线;然后三段依次排。"""
-    machine, blocks, todo = parts
-    sizes = [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
-    with open(f"{folder}/frame.tmp", "w", encoding="utf-8") as f:
-        f.write(" ".join([str(now), str(len(machine)), str(len(todo)), *sizes]) + "\n")
-        f.write("".join(pad(x) + "\n" for x in [c(LINE, "─" * W), *machine, *sum(blocks, []), *todo]))
-    os.replace(f"{folder}/frame.tmp", f"{folder}/frame")
+def write_file(path, text):
+    with open(f"{path}.tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(f"{path}.tmp", path)
+
+
+def frame_text(now, machine, blocks, todo):
+    """第一行:时刻、机器几行、对话几行、每个账号「全部行数/去掉标尺后行数」;第二行:分隔线;然后三段依次排。
+    怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
+    head = [now, len(machine), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
+    body = [c(LINE, "─" * W), *machine, *sum(blocks, []), *todo]
+    return " ".join(str(x) for x in head) + "\n" + "".join(pad(x) + "\n" for x in body)
+
+
+def once(folder):
+    """打印一次就退出。带运行目录 = 给接口用的 JSON(没有侧栏开着时),只读那里记的「看过没有」。"""
+    machine = Machine()
+    time.sleep(0.2)
+    machine.read()
+    now, conf = int(os.environ.get("TMUX_CLAUDE_NOW") or time.time()), load_conf()
+    set_timezone(conf)
+    table, talks = Attention(folder, write=False).scan(now)
+    if folder:
+        print(json.dumps(report(conf, machine, table, talks, now), ensure_ascii=False))
+        return
+    sep, todo = [c(LINE, "─" * W)], Attention.lines(table, talks, now)
+    quota = sum(([""] + b for b in quota_blocks(conf, now)), [])[1:]
+    print("\n".join(pad(x) for x in machine.lines(conf) + sep + quota + (sep + todo if todo else [])))
 
 
 def main():
-    machine = Machine()
-    if sys.argv[1:] == ["--once"]:
-        time.sleep(0.2)
-        now = int(os.environ.get("TMUX_CLAUDE_NOW") or time.time())
-        top, blocks, todo = frame(machine.lines(load_conf()), Attention(None), now)
-        sep = [c(LINE, "─" * W)]
-        quota = sum(([""] + b for b in blocks), [])[1:]
-        print("\n".join(pad(x) for x in top + sep + quota + (sep + todo if todo else [])))
+    os.umask(0o077)   # 窗口名、对话标题只给自己看
+    if sys.argv[1] in ("--once", "--json"):
+        once(sys.argv[2] if sys.argv[1] == "--json" else None)
         return
     folder = sys.argv[1]
     lock = open(f"{folder}/collect.lock", "w")
@@ -575,16 +674,19 @@ def main():
     except OSError:
         return   # 已经有一份在跑
     readers = open(f"{folder}/readers", "a")
-    attention = Attention(folder)
+    machine, attention = Machine(), Attention(folder)
     time.sleep(0.3)
     shown = False
     while True:
         conf = load_conf()
+        set_timezone(conf)
         machine.tick_net(conf["SIDEBAR_PING"])
-        top = machine.lines(conf)
+        machine.read()
         for _ in range(TICK // 2):   # 机器状态 6 秒一次;对话状态 2 秒一次,这样扫一眼就切走也算看过
             now = int(time.time())
-            write_frame(folder, now, frame(top, attention, now))
+            table, talks = attention.scan(now)
+            write_file(f"{folder}/frame", frame_text(now, machine.lines(conf), quota_blocks(conf, now), attention.lines(table, talks, now)))
+            write_file(f"{folder}/status.json", json.dumps(report(conf, machine, table, talks, now), ensure_ascii=False) + "\n")
             time.sleep(2)
             if not shown and machine.net_thread and not machine.net_thread.is_alive():
                 shown = True   # 第一次测完马上显示,不等下一轮

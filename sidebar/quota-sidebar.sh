@@ -1,11 +1,12 @@
 #!/bin/bash
-# 额度侧栏(产品说明见 sidebar/product.md)。装到 ~/.local/bin/quota-sidebar,由 quota-sidebar.conf 里的按键和 hook 调用。
+# 额度侧栏(产品说明见 sidebar/prd.md)。装到 ~/.local/bin/quota-sidebar,由 quota-sidebar.conf 里的按键和 hook 调用。
 #   pane            在侧栏分屏里显示画面(后台没在跑就拉起一份,全机共用)
 #   toggle <窗口>   只开或关这个窗口,并记住
 #   all             全部打开 / 全部关掉;打开后新建窗口自动带上
 #   sync [窗口]     按「该不该有、放不放得下」补上、收起、把宽度调回 14;不带窗口 = 全部
 #   bar             底部状态栏的额度换一档:自动(当前窗口开着侧栏就隐藏)→ 一直显示 → 一直不显示
 #   go <字母> <客户端>  跳到侧栏里编号 M<字母> 的窗口(在别的会话里)
+#   status          给别的程序(AI、脚本)读的状态,JSON,字段见 sidebar/interface.md
 #   width <窗口>    侧栏被拖宽拖窄了就调回 14 格
 #   line            按各会话当前窗口开没开侧栏,把底部改成一行或两行,并算一行时标签该缩到第几档
 #   init            载入配置时把记住的那一档写回 tmux
@@ -85,6 +86,15 @@ show_pane() {
 }
 
 [ "${1:-}" = pane ] && show_pane
+
+if [ "${1:-}" = status ]; then   # 后台在跑就直接给它写好的(最多旧几秒),没有就现算一次
+  f=$RUN/status.json
+  [ -r "$f" ] && [ $((EPOCHSECONDS - $(stat -c %Y "$f"))) -le 10 ] && exec cat "$f"
+  # 不在 tmux 里调用时用默认服务端
+  [ -n "${TMUX:-}" ] || TMUX=$(tmux display -p '#{socket_path},#{pid},0' 2>/dev/null)
+  export TMUX
+  exec /usr/bin/python3 "${SELF%/*}/quota-sidebar-collect.py" --json "$RUN"
+fi
 
 # ---- 以下都要跟 tmux 说话。PATH 里的 tmux 可能与服务端版本不符,用服务端自己的(同 tmux-claude-age.sh) ----
 T=tmux
@@ -188,7 +198,7 @@ case ${1:-} in
     elif [ "$($T show -wqv -t "$2" @quota_sidebar_open)" = 1 ]; then
       $T set -w -t "$2" @quota_sidebar off; clear_style "$2"
     fi ;;
-  *) echo "用法:quota-sidebar pane | toggle <窗口> | all | bar | width <窗口> | line | go <字母> <客户端> | init | sync [窗口] | gone <窗口>" >&2; exit 2 ;;
+  *) echo "用法:quota-sidebar status | pane | toggle <窗口> | all | bar | width <窗口> | line | go <字母> <客户端> | init | sync [窗口] | gone <窗口>" >&2; exit 2 ;;
 esac
 line
 exit 0

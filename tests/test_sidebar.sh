@@ -88,6 +88,12 @@ $U send-keys -t o C-b M-a; wait_for "$T display -p -c $($T list-clients -F '#{cl
 $T switch-client -c "$($T list-clients -F '#{client_tty}')" -t A; $T kill-session -t Z; rm -f "$TMP"/sessions/*
 echo '{bad' > "$TMP/sessions/1.json"; ses w2 waiting "input needed" 0; wait_for todo "? 2:w2 0m|" "坏文件不影响"
 side() { $T capture-pane -p -t A:w1.2; }
+# 给 AI 读的接口
+api() { bash "$ROOT/sidebar/quota-sidebar.sh" status | jq -r "$1"; }
+wait_for "api '.windows[0] | [.label,.state,.needs_you,.blocked,.window_name] | map(tostring) | join(\" \")'" "2 asking true true w2" "接口:哪个窗口在问你"
+chk "$(api '[.accounts[].id] | join(" ")')" "claude codex codex2 agy" "接口:四个账号"
+chk "$(api '.accounts[0].limits[1] | [.id,.used_percent,.remaining_percent,.window_seconds] | map(tostring) | join(" ")')" "7d 85 15 604800" "接口:额度数字"
+chk "$(stat -c %a "$TMP/run/status.json" "$TMP/run/frame" | tr '\n' ' ')" "600 600 " "接口文件只有自己能读"
 $U resize-window -t o -x 159 -y 24; wait_for "side | grep -c '^? 2:w2'" 0 "窗口矮:先不列对话"
 chk "$(side | grep -c ^󰋊) $(side | grep -c '^Claude\|^Codex\|^AGY')" "1 4" "窗口矮:服务器状态和四个账号都在"
 $U resize-window -t o -x 159 -y 10; wait_for "side | grep -c '^Claude\|^Codex\|^AGY'" 1 "更矮:从最后一个账号起去掉"
@@ -121,6 +127,7 @@ $T run-shell '#{@quota_sidebar_cmd} all'; wait_for "$T list-panes -a | wc -l" 4 
 chk "$($T show -wqv -t A:w3 pane-border-lines)" "" "关掉后窗口设置还原"
 for _ in $(seq 100); do pgrep -f "quota-sidebar-collect.py $TMP/run" >/dev/null || break; sleep 0.1; done
 chk "$(pgrep -fc "quota-sidebar-collect.py $TMP/run")" 0 "全关后后台退出"
+touch -d "1 hour ago" "$TMP/run/status.json"; chk "$(api .schema)" 1 "侧栏全关后接口现算"
 chk "$(cat "$TMP/run/error.log" 2>/dev/null)" "" "后台没有报错"
 chk "$(find "$TMP" -name "*.last" | wc -l)" 0 "测试没有触发额度查询"
 exit $fail
