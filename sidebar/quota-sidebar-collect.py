@@ -347,8 +347,8 @@ class Machine:
         cpu, mem, disk, temp = self.cpu(), self.memory(), self.disk(), self.temperature()
         t = "  --" if temp is None else f"{temp:3d}°"
         out = [
-            ends(c("#89b4fa", "\uf4bc") + c(level(cpu, 80, 90, TEXT), f"{cpu:3d}%"),
-                 c("#cba6f7", "\uefc5") + c(level(mem, 80, 90, TEXT), f"{mem:3d}%")),
+            ends(c("#89b4fa", "\U000f061a") + c(level(cpu, 80, 90, TEXT), f"{cpu:3d}%"),
+                 c("#cba6f7", "\U000f035b") + c(level(mem, 80, 90, TEXT), f"{mem:3d}%")),
             ends(c("#f9e2af", "\U000f02ca") + c(level(disk, 80, 90, TEXT), f"{disk:3d}%"),
                  c("#fab387", "\U000f050f") + c(level(temp or 0, 75, 85, TEXT), t)),
         ]
