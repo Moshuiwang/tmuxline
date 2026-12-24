@@ -484,6 +484,8 @@ class Attention:
                 json.dump({"seen": self.seen}, f)
             os.replace(self.path + ".tmp", self.path)
 
+    ok = False   # 这次问到 tmux 了没有;没问到时接口要说「不知道」,不能说成没人在等
+
     def windows(self):
         """{窗口: (编号, 名字)}、{分屏: 子代理个数上标}、正在看的窗口。
         编号:窗口最多的那个会话用窗口号(Ctrl-a 数字);别的会话按会话名、窗口号排成 Ma…Mm(Ctrl-a Alt-字母),对照写进 <运行目录>/jump。"""
@@ -560,6 +562,7 @@ class Attention:
 
     def scan(self, now):
         """返回 ({窗口: Window}, [Talk])。Claude 读它自己的记录;Codex 和 AGY 只有状态栏钩子写的在忙 / 停下,给接口用,侧栏不画。"""
+        self.ok = False
         table, subs, looking = self.windows()
         talks, alive, changed = [], set(), False
         for sid, pane, status, why, at, asked, title, cwd in self.sessions():
@@ -591,6 +594,7 @@ class Attention:
                 if status and row.window in table:
                     talks.append(Talk(agent, None, row.window, pane, {"busy": "working", "wait": "your_turn"}.get(status, "unknown"),
                                       float(at) if at.isdigit() else None, None, None, "", "", ""))
+        self.ok = bool(table)
         return table, talks
 
     @staticmethod
@@ -647,16 +651,17 @@ def report(conf, machine, people, attention, table, talks, now):
         net.append({"name": name, "ok": bool(ms), "ms": ms or None, "success_percent": round(sum(past) * 100 / len(past)),
                     "via": {True: "tailscale_direct", False: "tailscale_relay"}.get(machine.link.get(name))})
     windows = []
-    for x in talks:
+    order = {wid: i for i, wid in enumerate(table)}
+    for x in sorted(talks, key=lambda x: order[x.window]):
         w = table[x.window]
-        windows.append({"agent": x.agent, "state": x.state, "needs_you": x.state in ("asking", "approval", "your_turn"),
-                        "blocked": x.state in ("asking", "approval"), "seen": x.seen,
+        windows.append({"agent": x.agent, "state": x.state, "needs_you": x.state in ("asking", "approval") or x.state == "your_turn" and x.asked,
+                        "blocked": x.state in ("asking", "approval"), "seen": x.seen, "asked": x.asked,
                         "since": None if x.since is None else int(x.since),
                         "seconds": None if x.since is None else max(0, int(now - x.since)), "subagents": x.subagents,
                         "label": w.label, "tmux_session": w.session, "window_index": w.index, "window_name": w.name,
                         "window_id": x.window, "pane_id": x.pane, "session_id": x.id, "title": x.title, "cwd": x.cwd})
-    return {"schema": 1, "generated_at": now, "accounts": rows_of, "windows": windows,
-            "claude_sessions": {"files": attention.files, "parsed": attention.parsed},
+    return {"schema": 1, "generated_at": now, "accounts": rows_of, "windows": windows if attention.ok else None,
+            "claude_sessions": {"files": attention.files, "parsed": attention.parsed} if attention.ok else None,
             "host": {"cpu_percent": cpu, "memory_percent": mem, "io_wait_percent": io, "disk_percent": disk, "temperature_c": temp}, "network": net}
 
 
@@ -712,7 +717,7 @@ def safe_scan(attention, now):
         return attention.scan(now)
     except Exception:   # pylint: disable=broad-except
         traceback.print_exc()
-        attention.parsed = 0
+        attention.parsed, attention.ok = 0, False
         return {}, []
 
 

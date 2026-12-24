@@ -6,7 +6,7 @@
 #   sync [窗口]     按「该不该有、放不放得下」补上、收起、把宽度调回原宽;不带窗口 = 全部
 #   bar             底部状态栏的额度换一档:自动(当前窗口开着侧栏就隐藏)→ 一直显示 → 一直不显示
 #   go <字母> <客户端>  跳到侧栏里编号 M<字母> 的窗口(在别的会话里)
-#   status          给别的程序(AI、脚本)读的状态,JSON,字段见 sidebar/interface.md
+#   quota [账号]、talks [all|编号]、host   给 AI 读的短查询,纯文字;status 是全部内容的 JSON,给脚本用。说明见 sidebar/interface.md
 #   width <窗口>    侧栏被拖宽拖窄了就调回原宽
 #   line            按各会话当前窗口开没开侧栏,把底部改成一行或两行,并算一行时标签该缩到第几档
 #   init            载入配置时把记住的那一档写回 tmux
@@ -140,14 +140,54 @@ show_pane() {
 
 [ "${1:-}" = pane ] && show_pane
 
-if [ "${1:-}" = status ]; then   # 后台在跑就直接给它写好的(最多旧几秒),没有就现算一次
-  f=$RUN/status.json
-  [ -r "$f" ] && [ $((EPOCHSECONDS - $(stat -c %Y "$f"))) -le 10 ] && exec cat "$f"
+status_json() {
+  local f=$RUN/status.json
+  # 侧栏开着就用后台刚写的,没开就现算一次
+  [ -r "$f" ] && [ $((EPOCHSECONDS - $(stat -c %Y "$f"))) -le 10 ] && { cat "$f"; return; }
   # 不在 tmux 里调用时用默认服务端
   [ -n "${TMUX:-}" ] || TMUX=$(tmux display -p '#{socket_path},#{pid},0' 2>/dev/null)
   export TMUX
-  exec /usr/bin/python3 "${SELF%/*}/quota-sidebar-collect.py" --json "$RUN"
-fi
+  /usr/bin/python3 "${SELF%/*}/quota-sidebar-collect.py" --json "$RUN"
+}
+usage() {
+  cat <<'U'
+查询(只读):
+  quota-sidebar quota [账号]   各账号还剩多少额度;账号:claude codex codex2 agy
+  quota-sidebar talks          在等人的对话;talks all 全部;talks 7 只看 7 号,带标题和目录
+  quota-sidebar host           机器和网络
+  quota-sidebar status         以上全部,JSON,很长,给脚本用
+侧栏自己用的(会改画面):pane、toggle、all、bar、width、line、go、init、sync、gone
+U
+}
+JQ='def t: if . == null then "?" elif . < 60 then "\(.)s" elif . < 3600 then "\(./60|floor)m" elif . < 86400 then "\(./3600|floor)h\(.%3600/60|floor)m" else "\(./86400|floor)d\(.%86400/3600|floor)h" end;
+  def p: if . == null then "?" else "\(.)%" end;'
+case ${1:-} in
+  -h|--help|help) usage; exit 0 ;;
+  status) status_json; exit ;;
+  quota|talks|host) j=$(status_json) && [ -n "$j" ] || { echo "读不到状态" >&2; exit 1; } ;;
+esac
+case ${1:-} in
+  quota)
+    jq -er --arg id "${2:-}" "$JQ"' [.accounts[] | select($id == "" or .id == $id)] | if length == 0 then empty else .[] end
+      | "\(.id)\(if .updated_at == null then ": 没有数据" else (if .stale then "(旧数据,\(.age_seconds|t)前)" else "" end) + ": " + ([.limits[]
+        | if .reset_passed then "\(.id) 过了重置时刻,用量未知" else "\(.id) 剩\(.remaining_percent|p)" + (if .resets_in_seconds then " \(.resets_in_seconds|t)后重置" else "" end) end] | join("; ")) end)"' <<< "$j" ||
+      { echo "没有这个账号:${2:-}" >&2; exit 1; }
+    exit 0 ;;
+  talks)
+    [ "$(jq '.windows != null' <<< "$j")" = true ] || { echo "问不到 tmux,不知道有没有人在等" >&2; exit 1; }
+    jq -er --arg w "${2:-}" "$JQ"' .claude_sessions as $n | .windows as $all
+      | ($all | map(select(if $w == "" then .needs_you elif $w == "all" then true else .label == $w end))) as $some
+      | if ($some | length) == 0 and $w != "" and $w != "all" then empty else
+        ($some[] | "\(.label) \(if .state == "your_turn" and (.asked|not) then "new" else .state end)\(if .state == "your_turn" and .asked and .seen == false then " 没看过" else "" end) \(.seconds|t) \(.pane_id)\(if .agent == "claude" then "" else " \(.agent)" end)\(if .subagents > 0 then " 子代理\(.subagents)" else "" end) \(.window_name)"
+          + (if $w != "" and $w != "all" then "\n标题: \(.title)\n目录: \(.cwd)\n会话: \(.session_id // "?")" else "" end)),
+        (if $w == "" then "共\($all|length)个: 等人\($all|map(select(.needs_you))|length) 在干活\($all|map(select(.state == "working"))|length) 后台\($all|map(select(.state == "background"))|length)" else empty end),
+        (if $n.parsed < $n.files then "注意: 有\($n.files - $n.parsed)个对话没读懂,没列出来" else empty end) end' <<< "$j"
+    case $? in 0) exit 0 ;; *) [ "${2:-all}" = all ] && exit 0; echo "没有这个对话:$2" >&2; exit 1 ;; esac ;;
+  host)
+    jq -r "$JQ"' "处理器\(.host.cpu_percent|p) 内存\(.host.memory_percent|p) 等硬盘\(.host.io_wait_percent|p) 硬盘已用\(.host.disk_percent|p) \(.host.temperature_c // "?")°C",
+      (.network | sort_by(.name) | if length == 0 then "网络: 侧栏没开,没测" else "网络: " + (map("\(.name) \(if .ok then "\(.ms)ms" else "断" end)" + (if .success_percent < 100 then "(通\(.success_percent)%)" else "" end) + (if .via == "tailscale_relay" then "(中转)" else "" end)) | join("; ")) end)' <<< "$j"
+    exit ;;
+esac
 
 # ---- 以下都要跟 tmux 说话 ----
 server_tmux
@@ -241,7 +281,7 @@ case ${1:-} in
         $T set -w -t "$w" @quota_sidebar off; clear_style "$w"
       fi
     done ;;
-  *) echo "用法:quota-sidebar status | pane | toggle <窗口> | all | bar | width <窗口> | line | go <字母> <客户端> | init | sync [窗口] | gone [窗口]" >&2; exit 2 ;;
+  *) usage >&2; exit 2 ;;
 esac
 line
 exit 0

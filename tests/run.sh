@@ -11,6 +11,7 @@ bash test_uptime.sh || rc=1
 bash test_subagent.sh || rc=1
 bash test_dots.sh || rc=1
 bash test_fit.sh || rc=1
+bash test_query.sh || rc=1
 bash test_session_name.sh || rc=1
 bash test_tmux_path.sh || rc=1
 bash test_agy_statusline.sh || rc=1
