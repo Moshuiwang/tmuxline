@@ -174,14 +174,13 @@ def left_text(reset, now):
     return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60}m"
 
 
-def week_reset(reset, now, room):
-    """周额度:哪天几点重置,写法同底部状态栏,只是去掉「周」字;放不下就去掉中间的空格。"""
+def week_reset(reset, now):
+    """周额度:哪天几点重置,同底部状态栏,去掉「周」字和空格。"""
     reset = (reset + 30) // 60 * 60   # 接口给的时刻会差一两秒,四舍五入到整分
     at, today = time.localtime(reset), time.localtime(now)
     days = datetime.date(*at[:3]).toordinal() - datetime.date(*today[:3]).toordinal()
     day = "今" if days == 0 else "明" if days == 1 else "一二三四五六日"[at.tm_wday]
-    text = day + time.strftime(" %H:%M", at)
-    return text if width(text) <= room else text.replace(" ", "")
+    return day + time.strftime("%H:%M", at)
 
 
 def track(used, reset, now, color, stale, span):
@@ -208,7 +207,7 @@ def quota_line(used, reset, now, color, stale, conf, week):
     if reset is None:
         when = "--"
     else:
-        when = week_reset(reset, now, W - 1 - width(left)) if week else left_text(reset, now)
+        when = week_reset(reset, now) if week else left_text(reset, now)
     return ends(left, c(DIM if stale else MUTED, when))
 
 
