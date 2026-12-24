@@ -46,7 +46,7 @@ STATE=${QUOTA_SIDEBAR_STATE:-$HOME/.local/state/quota-sidebar}
 # 把三段拼成 V。放不下时先去掉账号之间的空行,再按重要性从下往上舍:先少列对话,再从最后一个账号起去掉标尺,再从最后一个账号起整个去掉,机器和网络留到最后。
 # 用 show_pane 的 L(整个文件,已去掉标题行)rows nm nw na sizes
 fit() {
-  local n=${#sizes[@]} i need at=2 room hide used=0 w gap=1
+  local n=${#sizes[@]} i need at=2 room hide used=0 w gap=1 line
   local -a keep
   need=$((nm + (n > 0 ? n : 0)))   # 分隔线 1 行 + 账号之间空行 n-1 行
   for ((i = 0; i < n; i++)); do keep[i]=${sizes[i]%/*}; need=$((need + keep[i])); done
@@ -67,10 +67,11 @@ fit() {
   # 不够时先收在干活的编号(有 3 行就留 1 行),给要你管的让地方
   while [ "$w" -gt 0 ] && [ $((w + na)) -gt "$room" ]; do [ "$w" = 1 ] && [ "$room" -ge 3 ] && break; w=$((w - 1)); done
   V+=("${L[1]}" "${L[@]:at:w}"); at=$((at + nw)); room=$((room - w))
-  if [ "$na" -le "$room" ]; then V+=("${L[@]:at:na}")
-  else
-    hide=$((na - room + 1))   # 最后一行让给「还有 N 个」
-    V+=("${L[@]:at:room-1}" "还有 $hide 个$(printf '%*s' $((6 - ${#hide})) '')")
+  hide=0; [ "$na" -gt "$room" ] && hide=$((na - room + 1))   # 最后一行让给「还有 N 个」
+  # 每行开头是去留次序,收起次序最靠后的几个,剩下的仍按编号排
+  for line in "${L[@]:at:na}"; do [ "${line%% *}" -lt $((na - hide)) ] && V+=("${line#* }"); done
+  if [ "$hide" -gt 0 ]; then
+    V+=("还有 $hide 个$(printf '%*s' $((6 - ${#hide})) '')")
   fi
 }
 

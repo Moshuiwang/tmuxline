@@ -50,7 +50,7 @@ Q = q.Attention
 for name, index in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["3", "12", "123", "Mb", "M"]):
     for state, old in (("asking", 0), ("approval", 99999), ("your_turn", 10**7), ("your_turn", 700)):
         table = {"@1": q.Window(index, name, "s", 1)}
-        work, todo = Q.lines(table, [q.Talk("claude", "s", "@1", "%1", state, NOW - old, False, 0, "", "", "")], NOW)
+        work, todo, _ = Q.lines(table, [q.Talk("claude", "s", "@1", "%1", state, NOW - old, False, 0, "", "", "")], NOW)
         if work or len(todo) != 1:
             bad.append((f"对话 {index}{name} {state}", str(work), len(todo)))
         for line in todo:
@@ -59,7 +59,7 @@ for name, index in itertools.product(["ops", "很长的中文窗口名字", "x" 
 for n in (1, 6, 7, 8, 14, 15, 30, 200):   # 很多窗口同时在干活:最多两行,写出来的加上 +几个 = 总数
     for mark in ("", "\u00b9", "\u2079\u207a"):
         table = {f"@{i}": q.Window(str(i + 1) if i < 20 else "Mab"[:2 + i % 2], "x", "s", i) for i in range(n)}
-        work, _ = Q.lines(table, [q.Talk("claude", str(i), f"@{i}", f"%{i}", "working", NOW, True, 0, mark, "", "") for i in range(n)], NOW)
+        work, *_ = Q.lines(table, [q.Talk("claude", str(i), f"@{i}", f"%{i}", "working", NOW, True, 0, mark, "", "") for i in range(n)], NOW)
         words = clean(" ".join(work)).split()
         rest = int(words.pop()[1:]) if words[-1].startswith("+") else 0
         if len(work) > 2 or len(words) + rest != n:
@@ -71,15 +71,15 @@ for name in NAMES + ["", "🇹🇿tz", "👀" * 9, "很长的会话名字啊啊"
     for up in ("", "1M", "23H", "100Y"):
         check(f"会话 {name} {up}", q.head_line(name, up))
 
-# 顺序:卡住 → 没看过 → 看过;看过的灰点;同一窗口别处已列就不重复;没提过问的不列;后台还在跑的和在干活的一排
+# 按窗口编号排;去留次序:卡住 → 没看过 → 看过;看过的灰点;同一窗口别处已列就不重复;没提过问的不列;后台还在跑的和在干活的一排
 def talk(i, state, old, seen=False, asked=True):
     return q.Talk("claude", f"{i}-{old}", f"@{i}", f"%{i}", state, NOW - old, seen, 0, "", "", "", asked)
 table = {f"@{i}": q.Window(str(i), "w", "x", str(i)) for i in range(1, 9)}
-work, todo = Q.lines(table, [talk(1, "your_turn", 900, True), talk(2, "your_turn", 60), talk(3, "asking", 30), talk(4, "your_turn", 9000, asked=False),
+work, todo, ranks = Q.lines(table, [talk(1, "your_turn", 900, True), talk(2, "your_turn", 60), talk(3, "asking", 30), talk(4, "your_turn", 9000, asked=False),
                              talk(5, "background", 10), talk(6, "working", 10), talk(6, "your_turn", 99, True), talk(2, "your_turn", 500, True),
                              talk(7, "your_turn", 9999, True)], NOW)
-got = [clean(x).split(":")[0].strip() for x in todo], [clean(x).strip() for x in work], [i for i, x in enumerate(todo) if q.c(q.DIM, "\u25cf") in x]
-if got != (["? 3", "\u25cf 2", "\u25cf 7", "\u25cf 1"], ["5 6"], [2, 3]):
+got = [clean(x).split(":")[0].strip() for x in todo], ranks, [clean(x).strip() for x in work], [i for i, x in enumerate(todo) if q.c(q.DIM, "\u25cf") in x]
+if got != (["\u25cf 1", "\u25cf 2", "? 3", "\u25cf 7"], [3, 1, 0, 2], ["5 6"], [0, 3]):
     bad.append(("对话顺序", str(got), 0))
 
 # 看没看过:十分钟内按过键的客户端,眼前的窗口才算在看;窗口名里有 | 也不错位
