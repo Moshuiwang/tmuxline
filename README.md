@@ -32,7 +32,9 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | `tmux/tmuxline-restore.sh` | `~/.local/bin/tmuxline-restore` | 断电恢复·重建:按存档重建会话与窗口,原 Claude 分屏执行 `claude --resume <会话号>`(恢复后停在等待输入),原监控分屏重新启动该程序;同名会话已存在则跳过 |
 | `tmux/top-procs.sh` | `~/.local/bin/top-procs` | 占用最高的几项(近 1 秒实时占用),同一程序在同一项目目录下的多个进程合并成一行(显示个数与合计),原位刷新不闪,行数随分屏高度变;配合只看 CPU 的 btop 用 |
 | `systemd/tmuxline-*.service/.timer` | `~/.config/systemd/user/` | 存档定时器(开机 3 分钟后起每分钟一次)与开机恢复任务;需要用户级服务常驻(`loginctl enable-linger`),**按机器单独启用**,见下文 |
-| `sidebar/` | —(未安装) | 右侧额度侧栏 quota-sidebar,目前只有设计稿和调研,见 [sidebar/README.md](sidebar/README.md) |
+| `sidebar/quota-sidebar.conf` | `~/.claude/tmux-quota-sidebar.conf` | 额度侧栏的按键和 hook:`Ctrl-a b` 开关当前窗口,`Ctrl-a B` 全部打开 / 关掉。说明见 [sidebar/product.md](sidebar/product.md) |
+| `sidebar/quota-sidebar.sh` | `~/.local/bin/quota-sidebar` | 侧栏的开关、收起、调宽度,以及分屏里的显示程序(每个窗口一个) |
+| `sidebar/quota-sidebar-collect.py` | —(由上一个拉起) | 侧栏的后台,全机一份:读现有额度缓存、机器状态,每分钟测一次延迟;侧栏全关后自己退出 |
 | `tests/` | — | `tests/run.sh` 跑全部测试(bash 燃速函数 / 渲染器 / CPU 内存段 / PATH 里 tmux 与服务端版本不符 / codex & agy 侧 python),不碰真实数据 |
 
 运行期数据(`*.dat` / `*.hist` / `*.state` / `*.last` / `*.lock`)与每台机器自己的 `~/.claude/statusline-host`、`~/.claude/tmux-session-name`、`~/.claude/tmuxline.conf` 留在原位,不入库。

@@ -23,9 +23,14 @@ if [ -n "${INVOCATION_ID:-}" ] && command -v systemd-run >/dev/null && ! "${T[@]
   first_tmux=(systemd-run --user --scope --quiet --collect --unit="tmuxline-server-$(date +%s)" "${T[@]}")
 fi
 
-declare -A skip made winid lastpane
+# 重建期间额度侧栏先别自己冒出来(它的 hook 会插进一条分屏,打乱布局),最后统一补
+BAR_PAUSE=${QUOTA_SIDEBAR_STATE:-$HOME/.local/state/quota-sidebar}/pause
+mkdir -p "${BAR_PAUSE%/*}" && : > "$BAR_PAUSE"
+trap 'rm -f "$BAR_PAUSE"' EXIT
+
+declare -A skip made winid lastpane hasbar
 cur_win=
-while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd; do
+while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd want; do
   [ -n "$s" ] || continue
   [ -n "${skip[$s]:-}" ] && continue
   if [ -z "${made[$s]:-}" ]; then
@@ -41,6 +46,9 @@ while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd; do
       out=$("${T[@]}" new-window -d -P -F '#{window_id} #{pane_id}' -t "=$s:" -n "$wn" -c "$cwd") || { log "建窗口 $s/$wn 失败"; continue; }
     fi
     winid[$key]=${out% *}; pane=${out#* }; lastpane[$key]=$pane
+    case ${want:-} in on|off) "${T[@]}" set-option -w -t "${winid[$key]}" @quota_sidebar "$want" ;; esac
+  elif [ "${cmd:-}" = quota-sidebar ]; then
+    hasbar[$key]=$wl; continue   # 侧栏最后统一补,见文末
   else
     # 从上一个新建的分屏往后切:新分屏排在它后面,编号顺序与记录一致;
     # 从窗口(当前分屏)切会插在第 1 个后面,顺序倒过来,select-layout 后程序跑到别的格子里(2026-12-14 cote 上下两个 btop 对调)
@@ -58,4 +66,10 @@ while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd; do
     log "$s/$wn 恢复到 $cwd"
   fi
 done < "$SNAP"
+rm -f "$BAR_PAUSE"
+if [ -n "$("${T[@]}" show-options -gqv @quota_sidebar_cmd 2>/dev/null)" ]; then
+  "${T[@]}" run-shell '#{@quota_sidebar_cmd} sync'
+  # 有多个分屏的窗口:侧栏补上后分屏数才与记录一致,这时布局才套得上
+  for key in "${!hasbar[@]}"; do [ -n "${winid[$key]:-}" ] && "${T[@]}" select-layout -t "${winid[$key]}" "${hasbar[$key]}" 2>/dev/null; done
+fi
 exit 0

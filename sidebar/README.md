@@ -2,9 +2,9 @@
 
 在 tmux 窗口右侧开一条很窄的分屏，常驻显示各 AI 账号的额度、本机今天的 token 用量和机器状态。
 
-**现状（2026-12-24）：只有设计稿和假数据预览，还没写正式程序。现在做调研和产品设计，不实施。**
+**现状（2026-12-24）：程序已写好，在独立 tmux 里演示，等产品负责人看过再装到正在用的环境。**
 
-- [产品说明（方案已定，未实施）](product.md)，几种样子：`python3 sidebar/preview_options.py`
+- [产品说明（方案已定）](product.md)，几种样子：`python3 sidebar/preview_options.py`
 - [设计稿 v5](design-v5.md)、[预览脚本](preview_v5.py)：`python3 sidebar/preview_v5.py`
 
 ## 已定的事（产品负责人，2026-12-24）
@@ -12,7 +12,7 @@
 - 名字 `quota-sidebar`，放在本仓库 `sidebar/`；ops 仓库只留一个链接。
 - 今日 token **只算本机的**，不加其他电脑。
 - 时间按北京时间显示，读 `~/.claude/tmuxline.conf` 的 `TIMEZONE`。
-- 先调研和产品设计，不急着实施。
+- 先看演示，再装到正在用的环境。
 
 ## 和 aiusage 的关系
 

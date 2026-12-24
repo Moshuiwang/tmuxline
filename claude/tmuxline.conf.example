@@ -29,3 +29,11 @@ AGY_RESET_SHOW=0
 POLL_EVERY=300
 # 数据多少秒没更新就变灰
 STALE_DIM=1800
+
+# 额度侧栏(Ctrl-a b)里各账号的名字,空格后面的靠右显示,如 Claude 20x
+SIDEBAR_CLAUDE=Claude
+SIDEBAR_CODEX=Codex
+SIDEBAR_CODEX2=Codex 2
+SIDEBAR_AGY=AGY
+# 「北京」那行 ping 哪台机器,留空就不显示这行
+SIDEBAR_PING=ali-bj

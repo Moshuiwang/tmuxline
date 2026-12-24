@@ -1,0 +1,68 @@
+#!/bin/bash
+# 额度侧栏窗口测试:独立 tmux 服务端(-L)+ 临时目录,不碰正在用的 tmux、缓存和侧栏。
+ROOT=$(cd "$(dirname "$0")/.." && pwd); I=sidebartest$$; O=sidebartest$$o
+TMP=$(mktemp -d)
+export QUOTA_SIDEBAR_STATE=$TMP/state QUOTA_SIDEBAR_RUN=$TMP/run TMUX_CLAUDE_DIR=$TMP/c TMUX_CODEX_STATE_DIR=$TMP/x TMUX_AGY_STATE_DIR=$TMP/a
+export TMUXLINE_SOCKET=$I TMUXLINE_STATE_DIR=$TMP/snap TMUXLINE_CLAUDE_SESSIONS=$TMP/none TMUXLINE_CLAUDE_CMD="echo R"
+unset TMUX TMUX_PANE
+mkdir -p "$TMP"/{state,run,c,x,x-2,a}
+printf 'TIMEZONE=Asia/Shanghai\nWEEK_PRED_SHOW=0\nSIDEBAR_PING=\n' > "$TMP/c/tmuxline.conf"
+T="tmux -L $I"; U="tmux -L $O -f /dev/null"
+trap '$T kill-server 2>/dev/null; $U kill-server 2>/dev/null; sleep 0.2; rm -rf "$TMP" "${TMUX_TMPDIR:-/tmp}/tmux-$UID/$I" "${TMUX_TMPDIR:-/tmp}/tmux-$UID/$O"' EXIT
+fail=0
+chk() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3: got '$1' want '$2'"; fail=1; fi; }
+
+NOW=$(date +%s)
+echo "$NOW 31 $((NOW + 3000)) 85 $((NOW + 200000)) - - - - - -" > "$TMP/c/tmux-claude-usage-api.dat"
+echo "$NOW 25 $((NOW + 3000)) 15 $((NOW + 500000)) 200 -" | tee "$TMP/x/tmux-codex-usage.dat" > "$TMP/x-2/tmux-codex-usage.dat"
+echo "$NOW 41 $((NOW + 3000)) 0 - - - 30 $((NOW + 300000)) - - - - 273 0" > "$TMP/a/tmux-agy-usage.dat"
+
+cat > "$TMP/conf" <<C
+set -g base-index 1
+setw -g pane-base-index 1
+source-file $ROOT/claude/tmux-status-stage-section.conf
+source-file $ROOT/sidebar/quota-sidebar.conf
+set -g @quota_sidebar_cmd "bash $ROOT/sidebar/quota-sidebar.sh"
+C
+wait_for() { for _ in $(seq 60); do [ "$(eval "$1" 2>/dev/null)" = "$2" ] && break; sleep 0.1; done; chk "$(eval "$1")" "$2" "$3"; }
+visit() { local w; for w in w1 w2 w3; do $T select-window -t A:$w; sleep 0.2; done; $T select-window -t A:w1; }   # 尺寸只在切到那个窗口时才变
+panes() { $T list-panes -a -F '#{window_name}:#{pane_width}' | tr '\n' ' '; }
+$T -f "$TMP/conf" new-session -d -s A -n w1 -x 159 -y 41 -c "$TMP" "bash --norc"
+$T new-window -d -t A: -n w2 -c "$TMP" "bash --norc"
+$U new-session -d -s o -x 159 -y 41 "$T attach -t A"; $U set -g status off
+sleep 0.5
+chk "$(panes)" "w1:159 w2:159 " "默认不开"
+key() { $U send-keys -t o C-b "$1"; }
+key b; wait_for panes "w1:147 w1:11 w2:159 " "b 只开当前窗口"
+wait_for "$T capture-pane -p -t A:w1.2 | grep -c 预计" 4 "侧栏里有画面"
+chk "$($T display -p -t A:w1 '#{pane_index}')" 1 "光标留在原处"
+chk "$($T display -p -t A:w1 '#{E:@tab}')" "1:w1" "标签不多出分屏数"
+key B; wait_for panes "w1:147 w1:11 w2:147 w2:11 " "B 全部打开"
+chk "$(pgrep -fc "quota-sidebar-collect.py $TMP/run")" 1 "后台只有一份"
+$T new-window -d -t A: -n w3 -c "$TMP" "bash --norc"; wait_for panes "w1:147 w1:11 w2:147 w2:11 w3:147 w3:11 " "新窗口自动带上"
+key b; wait_for panes "w1:159 w2:147 w2:11 w3:147 w3:11 " "单独关掉一个"
+$U resize-window -t o -x 60 -y 30; visit; wait_for panes "w1:60 w2:60 w3:60 " "窄屏收起"
+$U resize-window -t o -x 200 -y 50; visit; wait_for panes "w1:200 w2:188 w2:11 w3:188 w3:11 " "变宽回来,单独关的不冒出来"
+$U resize-window -t o -x 159 -y 41; visit; wait_for panes "w1:159 w2:147 w2:11 w3:147 w3:11 " "宽度仍是 11"
+$T split-window -d -h -t A:w2.1 -c "$TMP" "bash --norc"; wait_for "$T show -wv -t A:w2 pane-border-lines" single "有别的分屏时画细线"
+chk "$($T display -p -t A:w2 '#{E:@tab}')" "2:w2 ⊞2" "标签只数自己的分屏"
+$T select-window -t A:w2; $T select-pane -t A:w2.3; sleep 0.3
+chk "$($T display -p -t A:w2 '#{?@quota_sidebar_pane,bar,main}')" main "光标不停在侧栏"
+before=$($T list-panes -t A:w2 -F '#{pane_width}' | tr '\n' ' ')
+bash "$ROOT/tmux/tmuxline-snapshot.sh"
+$T send-keys -t A:w3.1 exit Enter; wait_for "$T list-windows -t A | wc -l" 2 "左边退出,侧栏和窗口一起关"
+
+# 断电恢复
+$T kill-server; sleep 0.3
+$T -f "$TMP/conf" new-session -d -s keep "sleep 300"   # 让服务端用测试配置起来
+bash "$ROOT/tmux/tmuxline-restore.sh" > /dev/null
+$T kill-session -t keep; $T resize-window -t A:w2 -x 159 -y 39
+wait_for "$T list-panes -t A:w2 -F '#{pane_width}' | tr '\n' ' '" "$before" "恢复:多分屏窗口布局和侧栏都在"
+chk "$($T list-panes -t A:w1 | wc -l)" 1 "恢复:单独关掉的仍是关的"
+wait_for "$T list-panes -t A:w3 -F '#{?@quota_sidebar_pane,bar,main}' | tr '\n' ' '" "main bar " "恢复:侧栏回来,没有多余的空命令行"
+$T run-shell '#{@quota_sidebar_cmd} all'; wait_for "$T list-panes -a | wc -l" 4 "全部关掉"
+chk "$($T show -wqv -t A:w3 pane-border-lines)" "" "关掉后窗口设置还原"
+for _ in $(seq 100); do pgrep -f "quota-sidebar-collect.py $TMP/run" >/dev/null || break; sleep 0.1; done
+chk "$(pgrep -fc "quota-sidebar-collect.py $TMP/run")" 0 "全关后后台退出"
+chk "$(cat "$TMP/run/error.log" 2>/dev/null)" "" "后台没有报错"
+exit $fail
