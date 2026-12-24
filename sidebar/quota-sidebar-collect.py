@@ -27,9 +27,9 @@ CODEX_DIR = os.environ.get("TMUX_CODEX_STATE_DIR") or f"{HOME}/.local/state/tmux
 AGY_DIR = os.environ.get("TMUX_AGY_STATE_DIR") or f"{HOME}/.local/state/tmux-agy-quota"
 CONF = f"{CLAUDE_DIR}/tmuxline.conf"
 
-W = 11
+W = 14   # 与 quota-sidebar.sh 的 W 一致;14 = 7 天每天两个点
 TICK, NET_EVERY = 5, 60
-WEEK, DAY = 604800, 86400
+HOUR, DAY = 3600, 86400
 RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#45475a"
 DOT = "#585b70"
@@ -177,14 +177,17 @@ def days_left(reset, now):
     return (reset - now + DAY // 2) // DAY if reset - now >= DAY else 0
 
 
-def track(used, reset, now, color, stale):
-    """7 天进度,铺满一行:粗点 = 已用,细点 = 没用,短竖线 = 时间走到哪;粗点越过竖线就是用得比时间快。"""
-    tick = None if reset is None else max(0, min(W - 1, round((WEEK - reset + now) * (W - 1) / WEEK)))
+def track(used, reset, now, color, stale, unit, units):
+    """进度线,每天(每小时)两个点:粗点 = 已用,细点 = 没用,短竖线 = 时间走到哪;竖线右边每两个点就是还剩一天(一小时)。"""
+    n = units * 2
+    if used is None or (reset is not None and reset <= now):
+        return c(DOT, "\u00b7" * n)
+    tick = None if reset is None else max(0, min(n - 1, (units * unit - reset + now) * 2 // unit))
     return "".join(
         c(MUTED if stale else TEXT, "\u2223") if i == tick
-        else c(DIM if stale else color, "\u2022") if (i + 0.5) * 100 / W <= used
+        else c(DIM if stale else color, "\u2022") if (i + 0.5) * 100 / n <= used
         else c(DOT, "\u00b7")
-        for i in range(W))
+        for i in range(n))
 
 
 def used_text(used, color, stale, conf):
@@ -204,17 +207,17 @@ def quota_blocks(conf, now):
     for name, color, ts, p5, r5, p7, r7 in accounts(conf, now):
         left, _, right = name.partition(" ")
         if ts is None:
-            blocks.append([ends(c(DIM, cut(left, 5)), c(RED, "没数据")), "", "", ""])
+            blocks.append([ends(c(DIM, cut(left, W - 6)), c(RED, "没数据")), "", "", "", ""])
             continue
         gap = now - ts
         stale = gap > conf["STALE_DIM"]
         note = c(YELLOW, ago(gap)) if stale else c(MUTED, cut(right, W - 2))
         title = ends(c(DIM if stale else color, cut(left, W - width(note) - (0 if stale else 1))), note)
-        valid = p7 is not None and (r7 is None or r7 > now)
         blocks.append([title,
                        quota_line(p5, r5, now, color, stale, conf, False),
+                       track(p5, r5, now, color, stale, HOUR, 5),
                        quota_line(p7, r7, now, color, stale, conf, True),
-                       track(p7, r7, now, color, stale) if valid else c(DOT, "\u00b7" * W)])
+                       track(p7, r7, now, color, stale, DAY, 7)])
     return blocks
 
 

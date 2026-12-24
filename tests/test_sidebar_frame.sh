@@ -16,12 +16,12 @@ data() {
   echo "$NOW 41 1798122960 0 - - - 30 1798460244 - - - - 273 0" > "$TMP/a/tmux-agy-usage.dat"
 }
 data; out=$(once)
-chk "$(grep -c ∣ <<< "$out")" 4 "四个账号都有"
+chk "$(grep -c ∣ <<< "$out")" 8 "四个账号都有"
 chk "$(grep -c "预计\|→" <<< "$out")" 0 "不显示预计"
 chk "$(python3 -c '
 import sys,unicodedata
-print({sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l) for l in sys.stdin.read().splitlines()})' <<< "$out")" "{11}" "每行正好 11 格"
-chk "$(grep '∣' <<< "$out" | tr '\n' '|')" "•••••••∣•··|•∣·········|•••···∣····|•••·∣······|" "进度线:粗点是已用,竖线是时间"
+print({sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l) for l in sys.stdin.read().splitlines()})' <<< "$out")" "{14}" "每行正好 14 格"
+chk "$(grep '∣' <<< "$out" | tr -s ' ' | tr '\n' '|')" "•••······∣ |•••••••••∣••··|•••···∣··· |•∣············|∣········· |••••·····∣····|••∣•······ |••••·∣········|" "进度线:粗点是已用,竖线是时间"
 chk "$(grep -o '[0-9]*%  *[0-9]*天' <<< "$out" | tr -s ' ' | tr '\n' '|')" "85% 2天|15% 6天|31% 2天|30% 4天|" "周额度一行写已用和还剩几天"
 chk "$(grep -oE '[0-9]+h[0-9]+m$|[0-9]+m$' <<< "$out" | tr '\n' ' ')" "6m 1h32m 5h0m 3h42m " "5 小时额度写还剩多久"
 for left in 85000:23h 1800:30m 86400:1天 517000:6天 604000:7天; do
@@ -32,10 +32,10 @@ data; echo "$((NOW - 2820)) 31 1798109000 85 1798308000 50 1798308000 239 97 182
 echo "$((NOW - 90000)) 41 1798122960 0 - - - 30 1798460244 - - - - 273 0" > "$TMP/a/tmux-agy-usage.dat"
 echo "$NOW 25 - 15 1798652582 - -" > "$TMP/x/tmux-codex-usage.dat"
 out=$(once)
-chk "$(grep -c '^Claude47m前' <<< "$out")" 1 "旧数标明多久前"
-chk "$(grep -c -- '--已重置' <<< "$out")" 1 "已过重置时刻,旧数作废"
+chk "$(grep -c '^Claude *47m前' <<< "$out")" 1 "旧数标明多久前"
+chk "$(grep -c -- '-- *已重置' <<< "$out")" 1 "已过重置时刻,旧数作废"
 chk "$(grep -c '没数据' <<< "$out")" 1 "超过 24 小时算没数据"
-chk "$(grep -c '25%    --' <<< "$out")" 1 "缺重置时刻写 --"
+chk "$(grep -c '25%  *--' <<< "$out")" 1 "缺重置时刻写 --"
 data
 chk "$(TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" poll | wc -c)" 0 "底部额度隐藏时只查不输出"
 # 信号塔:看最近 10 次通了几成
@@ -46,12 +46,12 @@ m = q.Machine()
 for ms, past in ((415, [1] * 10), (415, [1] * 9 + [0]), (1400, [1, 0, 0]), (False, [0, 0]), (None, None)):
     m.net, m.history = ({"BJ": ms}, {"BJ": past}) if past else ({}, {})
     line = m.net_line("BJ", 600, 1000)
-    assert q.width(line) == 11
+    assert q.width(line) == 14
     line = re.sub(r"\033\[[0-9;]*m", "", line); print(q.SIGNAL.index(line[0]), line[1:].split())
 m.net, m.history = {"BJ": 415}, {"BJ": [1]}
 for link, color in ((True, q.GREEN), (False, q.YELLOW)):
     m.link = link; line = m.net_line("BJ", 600, 1000)
-    assert q.width(line) == 11 and q.c(color, "ᵀ") in line
+    assert q.width(line) == 14 and q.c(color, "ᵀ") in line
 print("角标")
 P
 )

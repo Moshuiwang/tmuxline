@@ -3,14 +3,14 @@
 #   pane            在侧栏分屏里显示画面(后台没在跑就拉起一份,全机共用)
 #   toggle <窗口>   只开或关这个窗口,并记住
 #   all             全部打开 / 全部关掉;打开后新建窗口自动带上
-#   sync [窗口]     按「该不该有、放不放得下」补上、收起、把宽度调回 11;不带窗口 = 全部
+#   sync [窗口]     按「该不该有、放不放得下」补上、收起、把宽度调回 14;不带窗口 = 全部
 #   bar             底部状态栏的额度换一档:自动(当前窗口开着侧栏就隐藏)→ 一直显示 → 一直不显示
 #   init            载入配置时把记住的那一档写回 tmux
 #   gone <窗口>     有分屏没了:只剩侧栏就一起关;侧栏被手动关掉就记住
 # 记在哪:窗口变量 @quota_sidebar=on/off(单独定过的,断电恢复靠存档带回);全部开关在 $STATE/all(1 或 0);底部额度那一档在 $STATE/bar。
 # 测试用环境变量:QUOTA_SIDEBAR_STATE、QUOTA_SIDEBAR_RUN 换目录。
 set -u
-W=11; MIN=120
+W=14; MIN=120
 SELF=$(readlink -f "$0")
 RUN=${QUOTA_SIDEBAR_RUN:-}
 if [ -z "$RUN" ]; then
@@ -41,7 +41,7 @@ show_pane() {
         started=$EPOCHSECONDS
         setsid -f /usr/bin/python3 "${SELF%/*}/quota-sidebar-collect.py" "$RUN" </dev/null >/dev/null 2>"$RUN/error.log" 7>&- 8>&-
       fi
-      L=(0 "启动中     ")
+      L=(0 "启动中        ")
     fi
     body=${L[*]:1}
     if [ "$body" != "$last" ]; then
