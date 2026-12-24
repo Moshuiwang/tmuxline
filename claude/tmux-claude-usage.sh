@@ -22,7 +22,8 @@
 #     b. 最近燃速外推:已用 + 燃速 × 剩余时间(燃速由轮询器算好写在数据文件里,跨周重置也连续)。
 #     预测 > WEEK_PRED_SHOW% 才显示箭头和预测,否则只显示已用%(2026-12-12 起)。
 #     取较高者的用意:停一天不会塌成「没风险」(回落到周平均),猛干一天当天就能报出来。上限 999。
-#     重置时刻一直显示(2026-12-12 试过按需显示,使用者习惯随时看到,当天改回),按 UTC(本机时区)显示 `周四 07:00`;
+#     重置时刻一直显示(2026-12-12 试过按需显示,使用者习惯随时看到,当天改回),显示为 `周四 07:00`;
+#     时区读 ~/.claude/tmux-timezone 第一行(不入库,如 Asia/Shanghai),没有这个文件按 UTC;
 #     相邻周桶重置相差 ≤ SAME_RESET 秒视为同一窗口,只显示一次;不显示距重置倒计时。
 #     AGY 的 `3p`(Claude&GPT)与 `Ar`(Argon)常显;`Gm`(普通 Gemini Flash/Pro)在已用 ≥ AGY_GM_SHOW%(默认 5%)或前两者缺失时才显。
 #   5h 平时隐藏:按最近 RATE_WIN 秒的燃速外推到重置时刻,预测 ≥ H5_SHOW_PRED 或已用 ≥ H5_SHOW_USED 才出现;
@@ -51,12 +52,13 @@
 #     两个账号并排、不加编号:左 = codex,右 = codex2;只有一个账号的机器显示不变。
 # 测试钩子:TMUX_CLAUDE_DIR / TMUX_CODEX_STATE_DIR(第二个账号用同名加 -2 的目录)/ TMUX_AGY_STATE_DIR 改数据目录、TMUX_CLAUDE_NOW 固定「现在」(设了就不触发轮询)。
 
-export TZ=UTC             # 按本机 UTC 时区格式化时间
 export LC_ALL=C.UTF-8     # 按字符(而非字节)数宽度,见 vis_w
 ONLY=$1                   # codex | claude | agy | top | bottom | 空=全部
 CLIENT=$2                 # 可选:tmux 客户端 tty,给了就按窗口标签剩下的空间逐级精简(见 fit_avail)
 
 DIR=${TMUX_CLAUDE_DIR:-$HOME/.claude}
+TZ=; [ -r "$DIR/tmux-timezone" ] && read -r TZ < "$DIR/tmux-timezone"
+export TZ="${TZ:-UTC}"    # 显示用时区,每台机器自己定
 API="$DIR/tmux-claude-usage-api.dat"
 OLD="$DIR/tmux-claude-usage.dat"
 HIST="$DIR/tmux-claude-usage-5h.hist"
@@ -183,9 +185,13 @@ fmt_left() { # $1=秒 → left="5d15h" / "3h0m" / "12m"
   elif [ "$h" -gt 0 ]; then left="${h}h${m}m"
   else                      left="${m}m"; fi
 }
-fmt_reset() { # $1=epoch → reset_txt="周四 07:00"(UTC;无夏令时,日序号直接算)
+day_no() { # $1=epoch → dn=按 TZ 算的日序号
+  local z; printf -v z '%(%z)T' "$1"   # 如 +0800
+  dn=$(( ($1 + ${z:0:1}(10#${z:1:2} * 3600 + 10#${z:3:2} * 60)) / 86400 ))
+}
+fmt_reset() { # $1=epoch → reset_txt="周四 07:00"(按 TZ;日序号加上当时的时差再算)
   local r=$(( ($1 + 30) / 60 * 60 )) hm wd label dn_now dn_r   # 四舍五入到整分:接口报 …199 时别显示成 06:59
-  dn_now=$(( now / 86400 )); dn_r=$(( r / 86400 ))
+  day_no "$now"; dn_now=$dn; day_no "$r"; dn_r=$dn
   printf -v hm '%(%H:%M)T' "$r"; printf -v wd '%(%u)T' "$r"
   case $((dn_r - dn_now)) in
     0) label=今天 ;;

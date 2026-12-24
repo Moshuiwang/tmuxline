@@ -100,6 +100,12 @@ chk "$(raw top | grep -o '% *周四 07:00 *$')|$(raw claude | grep -o '% *周四
 # 17c 重置时刻一直显示:用量低、没有箭头也带
 NOW=$((R-3600)); echo "$NOW - - 7 $R 3 $R - - - -" > $D/tmux-claude-usage-api.dat
 chk "$(run claude)" "7d 7% F 3% 今天 07:00" "用量低也带重置时刻"
+# 17c-2 时区读配置文件:重置 = 北京周四 07:00(UTC 周三 23:00);今天/明天按该时区的日子算
+R2=$((R-28800)); tz() { [ -n "$1" ] && echo "$1" > $D/tmux-timezone; NOW=$((R2-$2)); echo "$NOW - - 7 $R2 3 $R2 - - - -" > $D/tmux-claude-usage-api.dat; run claude | grep -o "[今明]天 ..:.."; rm -f $D/tmux-timezone; }
+chk "$(tz Asia/Shanghai 28800)" "明天 07:00" "时区 北京:零点前"
+chk "$(tz Asia/Shanghai 23400)" "今天 07:00" "时区 北京:零点后"
+chk "$(tz America/New_York 72000)" "明天 19:00" "时区 负时差:零点前"
+chk "$(tz "" 28800)" "今天 23:00" "没有时区文件:按 UTC"
 # 17d 数据超过 30 分钟没更新:文字不变,数字整段变灰(只剩 DIM 一种前景色)
 NOW=$((R-WEEK/2)); fgs() { TMUX_CLAUDE_DIR=$D TMUX_CODEX_STATE_DIR=$C TMUX_AGY_STATE_DIR=$A TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" "$1" | grep -o 'fg=#[0-9a-f]*' | sort -u | tr '\n' ' '; }
 echo "$((NOW-1800)) - - 60 $R - -" > $C/tmux-codex-usage.dat; chk "$(fgs codex)" "fg=#9eb6cc fg=#df8da7 fg=#e4b35e " "codex 30 分钟内正常配色"
