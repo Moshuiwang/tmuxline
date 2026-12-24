@@ -67,14 +67,18 @@ for n in (1, 6, 7, 8, 14, 15, 30, 200):   # 很多窗口同时在干活:最多�
         for line in work:
             check(f"在干活 {n}", line)
 
+for name in NAMES + ["", "🇹🇿tz", "👀" * 9, "很长的会话名字啊啊"]:
+    for up in ("", "1M", "23H", "100Y"):
+        check(f"会话 {name} {up}", q.head_line(name, up))
+
 # 看没看过:十分钟内按过键的客户端,眼前的窗口才算在看;窗口名里有 | 也不错位
 import types
 att = Q(None)
 att.sock = "x"
 now = int(time.time())
 real = q.subprocess.run
-q.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout="P|@1|$0|1|%1||||||s||a|b\nP|@2|$0|2|%2|\u2726\u00b2|x:1 y:2||||||s|c\n".replace("||||||s||a|b", "|||||||s|a|b")
-                                                         .replace("y:2||||||s", "y:2|||||s") + f"C|@1|{now - 30}\nC|@2|{now - 700}\n")
+q.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout="P|@1|$0|1|%1||||||s||a|b\nP|@2|$0|2|%2|\u2726\u00b2|x:1 y:2||||||s|c\n".replace("||||||s||a|b", "||||||||s|a|b")
+                                                         .replace("y:2||||||s", "y:2||||||s") + f"C|@1|{now - 30}\nC|@2|{now - 700}\n")
 table, subs, looking = att.windows()
 q.subprocess.run = real
 if looking != {"@1"} or table["@1"].name != "a|b" or subs != {"%2": "\u00b2"}:

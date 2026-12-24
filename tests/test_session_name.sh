@@ -8,6 +8,7 @@ fail=0
 chk() { if [ "$1" = "$2" ]; then echo "ok   $3 → $1"; else echo "FAIL $3: got '$1' want '$2'"; fail=1; fi; }
 
 # 没有会话名文件:缺省 TZ-server
+export QUOTA_SIDEBAR_STATE=$TMP/sidebar QUOTA_SIDEBAR_RUN=$TMP/run   # 不读本机的侧栏开关
 TMUXLINE_SESSION_NAME_FILE="$TMP/none" $T -f "$ROOT/tmux.conf" new-session -d -x 200 -y 20 'sleep 60'
 chk "$($T ls -F '#S')" "TZ-server" "无会话名文件:第一个默认名会话自动叫 TZ-server"
 $T new-session -d 'sleep 60'; $T new-session -d -s mine 'sleep 60'

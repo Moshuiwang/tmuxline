@@ -34,11 +34,11 @@ AGY_DIR = os.environ.get("TMUX_AGY_STATE_DIR") or f"{HOME}/.local/state/tmux-agy
 CONF = f"{CLAUDE_DIR}/tmuxline.conf"
 SESSIONS = os.environ.get("QUOTA_SIDEBAR_SESSIONS") or f"{HOME}/.claude/sessions"
 
-W = 14   # 与 quota-sidebar.sh 的 W 一致;14 = 7 天每天两个点
+W = 14   # 边框里面的宽度,quota-sidebar.sh 的 W 是连边框的 16;14 = 7 天每天两个点
 TICK, NET_EVERY = 6, 60
 HOUR, DAY = 3600, 86400
 RESET = "\033[0m"
-TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#45475a"
+TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#585b70"   # LINE 与 quota-sidebar.sh 的边框同色
 DOT = "#585b70"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#cba6f7"   # AGY 用紫色,与底部一致;绿色只留给「正常」
@@ -452,9 +452,9 @@ class Machine:
 
 # ---------- 要你管的对话 ----------
 
-Pane = collections.namedtuple("Pane", "window session index pane sub_mark subs codex codex_at agy agy_at session_name name")
+Pane = collections.namedtuple("Pane", "window session index pane sub_mark subs codex codex_at agy agy_at bar session_name name")
 PANE_FORMAT = "P|" + "|".join(("#{window_id}", "#{session_id}", "#{window_index}", "#{pane_id}", "#{@claude_sub_mark}", "#{@claude_subs}",
-                               "#{@codex_state}", "#{@codex_since}", "#{@agy_state}", "#{@agy_since}",
+                               "#{@codex_state}", "#{@codex_since}", "#{@agy_state}", "#{@agy_since}", "#{@quota_sidebar_pane}",
                                "#{s/[|]/ /:session_name}", "#{window_name}"))   # 与 Pane 逐项对应;名字放最后,里面可以有 |
 Window = collections.namedtuple("Window", "label name session index")
 # state:working 在干活 / background 说完了、后台命令或子代理还在跑 / asking 在问你 / approval 等你批准 / your_turn 说完了轮到你 / unknown
@@ -470,11 +470,12 @@ class Attention:
         self.path = f"{folder}/seen.json" if folder else None
         self.write, self.jump, self.panes = write, None, {}
         self.files = self.parsed = 0   # 这个 tmux 里有几份 Claude 会话记录、读懂了几份
-        self.since, self.seen = time.time(), {}   # 第一次启动之前就做完的,不算没看
+        self.heads = {}   # 侧栏分屏 → 所在会话名,写在它的上边框里
+        self.seen = {}
         try:
             with open(self.path, encoding="utf-8") as f:
                 data = json.load(f)
-            self.since, self.seen = float(data["since"]), {str(k): float(v) for k, v in data["seen"].items()}
+            self.seen = {str(k): float(v) for k, v in data["seen"].items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self.save()
         sock = (os.environ.get("QUOTA_SIDEBAR_TMUX") or os.environ.get("TMUX") or "").split(",")
@@ -487,7 +488,7 @@ class Attention:
     def save(self):
         if self.path and self.write:
             with open(self.path + ".tmp", "w", encoding="utf-8") as f:
-                json.dump({"since": self.since, "seen": self.seen}, f)
+                json.dump({"seen": self.seen}, f)
             os.replace(self.path + ".tmp", self.path)
 
     def windows(self):
@@ -506,6 +507,7 @@ class Attention:
         size = len(Pane._fields)
         panes = [Pane(*x[1:size], "|".join(x[size:])) for x in rows if x[0] == "P" and len(x) > size]
         self.panes = {x.pane: x for x in panes}
+        self.heads = {x.pane: printable(x.session_name) for x in panes if x.bar}
         subs = {x.pane: x.sub_mark.lstrip("\u2726") or "\u00b9" for x in panes if x.sub_mark}
         wins = {(x.session, x.window): (x.session_name, int(x.index), x.name) for x in panes}
         count = collections.Counter(sid for sid, _ in wins)
@@ -584,7 +586,7 @@ class Attention:
                 state = "background"
             else:
                 state = "your_turn" if status in ("idle", "shell") else "unknown"
-            seen = not asked or at <= max(self.since, self.seen.get(sid, 0))
+            seen = not asked or at <= self.seen.get(sid, 0)
             talks.append(Talk("claude", sid, wid, pane, state, at, seen, len(row.subs.split()),
                               subs.get(pane, ""), title, cwd))
         if self.parsed == self.files and set(self.seen) - alive:
@@ -685,12 +687,30 @@ def write_file(path, text):
     os.replace(f"{path}.tmp", path)
 
 
-def frame_text(now, machine, blocks, work, todo):
-    """第一行:时刻、内容的校验和(没变侧栏就不用重画)、机器几行、在干活几行、要你管几行、每个账号「全部行数/去掉标尺后行数」;
-    第二行:分隔线;然后四段依次排。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
-    sizes = [len(machine), len(work), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
+def uptime():
+    """开机多久,如 15H / 3D / 1M,与底部左下角同一个脚本。"""
+    script = os.path.join(os.path.dirname(os.path.realpath(__file__)), "../claude/tmux-uptime.sh")
+    try:
+        return printable(subprocess.run(["bash", script], capture_output=True, text=True, timeout=3).stdout)[:4]
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        return ""
+
+
+def head_line(name, up):
+    """嵌在上边框里的标题:会话名带底色,右边是开机多久,中间接着画边框。"""
+    right = c(MUTED, f" {up} ") if up else ""
+    name = cut(name, W - 2 - width(right))
+    left = f"\033[1;48;2;69;71;90m{c(TEXT, f' {name} ')}" if name else ""
+    return left + c(LINE, "─" * (W - width(left) - width(right))) + right
+
+
+def frame_text(now, heads, machine, blocks, work, todo):
+    """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、在干活几行、要你管几行、每个账号「全部行数/去掉标尺后行数」;
+    第二行:分隔线;然后五段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
+    heads = [f"{pane} {pad(line)}" for pane, line in sorted(heads.items())]
+    sizes = [len(heads), len(machine), len(work), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
     sizes = " ".join(str(x) for x in sizes)
-    body = "".join(pad(x) + "\n" for x in [c(LINE, "─" * W), *machine, *sum(blocks, []), *work, *todo])
+    body = "".join(pad(x) + "\n" for x in [c(LINE, "─" * W), *heads, *machine, *sum(blocks, []), *work, *todo])
     return f"{now} {zlib.crc32((sizes + body).encode())} {sizes}\n{body}"
 
 
@@ -738,8 +758,11 @@ def main():
     machine, attention = Machine(), Attention(folder)
     time.sleep(0.3)
     shown = False
+    up, up_at = "", None
     while True:
         conf = load_conf()
+        if up_at is None or time.monotonic() - up_at > 300:
+            up, up_at = uptime(), time.monotonic()
         set_timezone(conf)
         machine.tick_net(conf["SIDEBAR_PING"])
         machine.read()
@@ -747,7 +770,8 @@ def main():
             now = int(time.time())
             table, talks = safe_scan(attention, now)
             people = accounts(conf, now)
-            write_file(f"{folder}/frame", frame_text(now, machine.lines(conf), quota_blocks(conf, people, now), *attention.lines(table, talks, now)))
+            heads = {pane: head_line(name, up) for pane, name in attention.heads.items()}
+            write_file(f"{folder}/frame", frame_text(now, heads, machine.lines(conf), quota_blocks(conf, people, now), *attention.lines(table, talks, now)))
             write_file(f"{folder}/status.json", json.dumps(report(conf, machine, people, attention, table, talks, now), ensure_ascii=False) + "\n")
             time.sleep(2)
             if not shown and machine.net_thread and not machine.net_thread.is_alive():
