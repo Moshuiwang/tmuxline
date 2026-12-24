@@ -104,6 +104,8 @@ case "$state" in
     fi
     cur=$($T display-message -p -t "$TMUX_PANE" '#{@claude_state}' 2>/dev/null)
     [ "$cur" = "$state" ] && exit 0
+    # stuck(卡住)/ back(后台还在跑)是 tmux-claude-age.sh 按 Claude 自己的记录写的,比提醒准,提醒不覆盖
+    [ "$state" = wait ] && case $cur in stuck|back) exit 0 ;; esac
     $T set-option -p -t "$TMUX_PANE" @claude_state "$state" \; \
        set-option -p -t "$TMUX_PANE" @claude_since "$now" \; \
        set-option -p -t "$TMUX_PANE" @claude_age 0m 2>/dev/null ;;
