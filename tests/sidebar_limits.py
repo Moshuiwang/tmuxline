@@ -62,6 +62,20 @@ for n in (1, 6, 7, 30):   # 很多窗口同时在干活
         for line in att.lines(NOW):
             check(f"在干活 {n}", line)
 
+# 溢出:账号名和套餐从 0 到 40 个字,限额 0 到 6 条,账号 1 到 8 个;名字至少要剩 1 个字,不能整个消失
+for n, left, right in itertools.product((0, 1, 4, 5, 8, 13, 14, 15, 40), ("x", "长"), ("", "Plus", "Standard", "Enterprise", "企业版超长套餐名")):
+    for stale, limits in itertools.product((0, 86000), range(7)):
+        row = [((left * n + " " + right).strip(), q.CLAUDE, NOW - stale,
+                [q.Limit("57FAG3"[i], 100, NOW + 6 * 86400, 7 * 86400, True) for i in range(limits)])]
+        with_ = q.accounts
+        q.accounts = lambda conf, now: row * 8
+        blocks = q.quota_blocks(q.load_conf(), NOW)
+        q.accounts = with_
+        if len(blocks) != 8 or any(len(b) != 1 + 2 * limits for b in blocks) or n and clean(blocks[0][0])[0] not in left + right:
+            bad.append((f"账号 {n}{left} {right}", clean(blocks[0][0]), len(blocks[0])))
+        for line in blocks[0]:
+            check(f"账号名 {n} 字 {right} 限额 {limits}", line)
+
 m = q.Machine()
 for v in (0, 9, 99, 100):
     for t in (None, -5, 0, 99, 100, 127):

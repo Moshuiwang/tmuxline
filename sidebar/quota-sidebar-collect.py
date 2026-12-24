@@ -232,12 +232,20 @@ def quota_line(x, now, color, stale, conf):
     return ends(used_text(x.used, color, stale, conf), c(DIM if stale else MUTED, when))
 
 
+class Block(list):
+    """一个账号的几行;tracks = 最后几行是标尺,矮的时候可以去掉。"""
+
+    def __init__(self, lines, tracks=0):
+        super().__init__(lines)
+        self.tracks = tracks
+
+
 def quota_blocks(conf, now):
     blocks = []
     for name, color, ts, limits in accounts(conf, now):
         left, _, right = name.partition(" ")
         if ts is None:
-            blocks.append([ends(bold(c(DIM, cut(left, W - 7))), c(RED, "没数据"))])
+            blocks.append(Block([ends(bold(c(DIM, cut(left, W - 7))), c(RED, "没数据"))]))
             continue
         gap = now - ts
         stale = gap > conf["STALE_DIM"]
@@ -245,8 +253,8 @@ def quota_blocks(conf, now):
         note = ago(gap) if stale else cut(right, W - 1 - min(width(left), 7))
         title = ends(bold(c(DIM if stale else color, cut(left, W - width(note) - (1 if note else 0)))),
                      c(YELLOW if stale else MUTED, note))
-        blocks.append([title] + [quota_line(x, now, color, stale, conf) for x in limits if x.number]
-                      + [track(x, now, color, stale) for x in limits])
+        blocks.append(Block([title] + [quota_line(x, now, color, stale, conf) for x in limits if x.number]
+                            + [track(x, now, color, stale) for x in limits], len(limits)))
     return blocks
 
 
@@ -528,17 +536,12 @@ class Attention:
 # ---------- 画面 ----------
 
 def frame(machine, attention, now):
-    """三段:机器网络、额度、要你管的对话。放不下时由侧栏自己取舍(见 quota-sidebar.sh)。"""
+    """三段:机器网络、各账号(几行,去掉标尺后几行)、对话。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
     conf = load_conf()
     if os.environ.get("TZ") != conf["TIMEZONE"]:
         os.environ["TZ"] = conf["TIMEZONE"]
         time.tzset()
-    sep = c(LINE, "─" * W)
-    quota = []
-    for block in quota_blocks(conf, now):
-        quota += block + [""]
-    todo = attention.lines(now)
-    return machine + [sep], quota[:-1], [sep] + todo if todo else []
+    return machine, quota_blocks(conf, now), attention.lines(now)
 
 
 def pad(line):
@@ -546,10 +549,12 @@ def pad(line):
 
 
 def write_frame(folder, now, parts):
-    """第一行:时刻和三段各几行。"""
+    """第一行:时刻、机器几行、对话几行、每个账号「全部行数/去掉标尺后行数」;第二行:分隔线;然后三段依次排。"""
+    machine, blocks, todo = parts
+    sizes = [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
     with open(f"{folder}/frame.tmp", "w", encoding="utf-8") as f:
-        f.write(" ".join(str(x) for x in (now, *map(len, parts))) + "\n")
-        f.write("".join(pad(x) + "\n" for part in parts for x in part))
+        f.write(" ".join([str(now), str(len(machine)), str(len(todo)), *sizes]) + "\n")
+        f.write("".join(pad(x) + "\n" for x in [c(LINE, "─" * W), *machine, *sum(blocks, []), *todo]))
     os.replace(f"{folder}/frame.tmp", f"{folder}/frame")
 
 
@@ -558,7 +563,10 @@ def main():
     if sys.argv[1:] == ["--once"]:
         time.sleep(0.2)
         now = int(os.environ.get("TMUX_CLAUDE_NOW") or time.time())
-        print("\n".join(pad(x) for part in frame(machine.lines(load_conf()), Attention(None), now) for x in part))
+        top, blocks, todo = frame(machine.lines(load_conf()), Attention(None), now)
+        sep = [c(LINE, "─" * W)]
+        quota = sum(([""] + b for b in blocks), [])[1:]
+        print("\n".join(pad(x) for x in top + sep + quota + (sep + todo if todo else [])))
         return
     folder = sys.argv[1]
     lock = open(f"{folder}/collect.lock", "w")

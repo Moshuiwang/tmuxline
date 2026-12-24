@@ -87,12 +87,16 @@ sed 's/idle/waiting/' "$TMP/z" > "$TMP/sessions/$($T display -p -t Z:far '#{pane
 $U send-keys -t o C-b M-a; wait_for "$T display -p -c $($T list-clients -F '#{client_tty}') '#{client_session}'" Z "Ctrl-a Alt-a 跳过去"
 $T switch-client -c "$($T list-clients -F '#{client_tty}')" -t A; $T kill-session -t Z; rm -f "$TMP"/sessions/*
 echo '{bad' > "$TMP/sessions/1.json"; ses w2 waiting "input needed" 0; wait_for todo "? 2:w2 0m|" "坏文件不影响"
-$U resize-window -t o -x 159 -y 24; wait_for "$T capture-pane -p -t A:w1.2 | grep -c '^? 2:w2'" 1 "窗口矮:对话还在"
-chk "$($T capture-pane -p -t A:w1.2 | grep -c BJ\\\|GGL)" 0 "窗口矮:先去掉机器和网络"
+side() { $T capture-pane -p -t A:w1.2; }
+$U resize-window -t o -x 159 -y 24; wait_for "side | grep -c '^? 2:w2'" 0 "窗口矮:先不列对话"
+chk "$(side | grep -c ^󰋊) $(side | grep -c '^Claude\|^Codex\|^AGY')" "1 4" "窗口矮:服务器状态和四个账号都在"
+$U resize-window -t o -x 159 -y 10; wait_for "side | grep -c '^Claude\|^Codex\|^AGY'" 1 "更矮:从最后一个账号起去掉"
+chk "$(side | grep -c ^󰋊)" 1 "更矮:服务器状态还在"
 $U resize-window -t o -x 159 -y 41; rm -f "$TMP"/sessions/*; wait_for todo "" "对话关了就不列"
 key B; wait_for panes "w1:144 w1:14 w2:144 w2:14 " "B 全部打开"
 chk "$(pgrep -fc "quota-sidebar-collect.py $TMP/run")" 1 "后台只有一份"
 $T new-window -d -t A: -n w3 -c "$TMP" "bash --norc"; wait_for panes "w1:144 w1:14 w2:144 w2:14 w3:144 w3:14 " "新窗口自动带上"
+$T resize-pane -t A:w2.2 -x 30; wait_for panes "w1:144 w1:14 w2:144 w2:14 w3:144 w3:14 " "拖宽了自动调回"
 key b; wait_for panes "w1:159 w2:144 w2:14 w3:144 w3:14 " "单独关掉一个"
 $U resize-window -t o -x 60 -y 30; visit; wait_for panes "w1:60 w2:60 w3:60 " "窄屏收起"
 $U resize-window -t o -x 200 -y 50; visit; wait_for panes "w1:200 w2:185 w2:14 w3:185 w3:14 " "变宽回来,单独关的不冒出来"

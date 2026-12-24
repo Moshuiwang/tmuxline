@@ -6,7 +6,8 @@
 #   sync [窗口]     按「该不该有、放不放得下」补上、收起、把宽度调回 14;不带窗口 = 全部
 #   bar             底部状态栏的额度换一档:自动(当前窗口开着侧栏就隐藏)→ 一直显示 → 一直不显示
 #   go <字母> <客户端>  跳到侧栏里编号 M<字母> 的窗口(在别的会话里)
-#   line            按各会话当前窗口开没开侧栏,把底部改成一行或两行
+#   width <窗口>    侧栏被拖宽拖窄了就调回 14 格
+#   line            按各会话当前窗口开没开侧栏,把底部改成一行或两行,并算一行时标签该缩到第几档
 #   init            载入配置时把记住的那一档写回 tmux
 #   gone <窗口>     有分屏没了:只剩侧栏就一起关;侧栏被手动关掉就记住
 # 记在哪:窗口变量 @quota_sidebar=on/off(单独定过的,断电恢复靠存档带回);全部开关在 $STATE/all(1 或 0);底部额度那一档在 $STATE/bar。
@@ -21,15 +22,31 @@ if [ -z "$RUN" ]; then
 fi
 STATE=${QUOTA_SIDEBAR_STATE:-$HOME/.local/state/quota-sidebar}
 
-# 放不下时:先少列几个对话(至少留 2 个),再去掉机器和网络,额度留到最后。用 show_pane 的 L rows nm nq na
+# 把三段拼成 V。放不下时按重要性从下往上舍:先少列对话,再从最后一个账号起去掉标尺,再从最后一个账号起整个去掉,机器和网络留到最后。
+# 用 show_pane 的 L(整个文件)rows nm na sizes
 fit() {
-  local room=$((rows - nm - nq)) hide more
-  if [ "$room" -lt $((na < 4 ? na : 4)) ]; then L=("${L[0]}" "${L[@]:nm+1}"); nm=0; room=$((rows - nq)); fi
-  if [ "$na" -gt "$room" ]; then
-    if [ "$room" -lt 2 ]; then L=("${L[@]:0:nm+nq+1}"); return; fi
-    hide=$((na - room + 1))   # 最后一行让给「还有 N 个」
-    more="还有 $hide 个"; [ "$hide" -lt 10 ] && more+="     " || more+="    "
-    L=("${L[@]:0:nm+nq+room}" "$more")
+  local n=${#sizes[@]} i need at=2 room hide used=0
+  local -a keep
+  need=$((nm + (n > 0 ? n : 0)))   # 分隔线 1 行 + 账号之间空行 n-1 行
+  for ((i = 0; i < n; i++)); do keep[i]=${sizes[i]%/*}; need=$((need + keep[i])); done
+  for ((i = n - 1; i >= 0 && need > rows; i--)); do need=$((need - keep[i] + ${sizes[i]#*/})); keep[i]=${sizes[i]#*/}; done
+  for ((i = n - 1; i >= 0 && need > rows; i--)); do need=$((need - keep[i] - 1)); keep[i]=0; done
+  V=("${L[@]:2:nm < rows ? nm : rows}"); at=$((2 + nm))
+  for ((i = 0; i < n; i++)); do
+    if [ "${keep[i]}" -gt 0 ]; then
+      if [ "$used" = 0 ]; then V+=("${L[1]}"); used=1; else V+=("              "); fi
+      V+=("${L[@]:at:keep[i]}")
+    fi
+    at=$((at + ${sizes[i]%/*}))
+  done
+  for ((i = 0; i < n; i++)); do [ "${keep[i]}" = "${sizes[i]%/*}" ] || return 0; done   # 账号没放全就不列对话
+  room=$((rows - need - 1))   # 减去对话上面的分隔线
+  [ "$na" -gt 0 ] && [ "$room" -gt 0 ] || return 0
+  V+=("${L[1]}")
+  if [ "$na" -le "$room" ]; then V+=("${L[@]:at:na}")
+  else
+    hide=$((na - room + 1))   # 最后一行让给「还有 N 行」
+    V+=("${L[@]:at:room-1}" "$(printf '还有 %-3s个    ' "$hide")")
   fi
 }
 
@@ -41,26 +58,26 @@ show_pane() {
   trap 'last=; resized=1' WINCH
   stty -echo 2>/dev/null
   printf '\033[?25l\033[?7l\033[2J'
-  local last="" resized=1 rows=24 started=0 i top body out at nm nq na
-  local -a L
+  local last="" resized=1 rows=24 started=0 i top body out at nm na
+  local -a L V sizes
   while :; do
     [ "$resized" = 1 ] && { resized=0; read -r rows _ < <(stty size 2>/dev/null); [[ ${rows:-} =~ ^[1-9][0-9]*$ ]] || rows=24; }
     L=()
     [ -r "$RUN/frame" ] && mapfile -t L < "$RUN/frame"
-    read -r at nm nq na <<< "${L[0]:-}"
-    if [[ ! "${at:-} ${nm:-} ${nq:-} ${na:-}" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]] || [ $((EPOCHSECONDS - at)) -gt 20 ]; then
+    read -r at nm na sizes[0] <<< "${L[0]:-}"
+    if [[ ! "${L[0]:-}" =~ ^[0-9]+\ [0-9]+\ [0-9]+(\ [0-9]+/[0-9]+)*$ ]] || [ $((EPOCHSECONDS - at)) -gt 20 ]; then
       if [ $((EPOCHSECONDS - started)) -ge 10 ]; then
         started=$EPOCHSECONDS
         setsid -f /usr/bin/python3 "${SELF%/*}/quota-sidebar-collect.py" "$RUN" </dev/null >/dev/null 2>"$RUN/error.log" 7>&- 8>&-
       fi
-      at=0; L=(0 "启动中        ")
-    elif [ $((nm + nq + na)) -gt "$rows" ]; then fit; fi
-    body=${L[*]:1}
+      at=0; V=("启动中        ")
+    else sizes=(${sizes[0]}); fit; fi
+    body=${V[*]}
     if [ "$body" != "$last" ]; then
       last=$body; out=$'\033[?2026h'
-      top=$((rows - ${#L[@]} + 1)); [ "$top" -lt 0 ] && top=0   # 贴着底边放,上面留空
+      top=$((rows - ${#V[@]})); [ "$top" -lt 0 ] && top=0   # 贴着底边放,上面留空
       for ((i = 1; i <= top; i++)); do out+=$'\033['"$i;1H"$'\033[2K'; done
-      for ((i = 1; i < ${#L[@]} && i <= rows; i++)); do out+=$'\033['"$((top + i));1H${L[i]}"; done
+      for ((i = 0; i < ${#V[@]} && i < rows; i++)); do out+=$'\033['"$((top + i + 1));1H${V[i]}"; done
       printf '%s\033[?2026l' "$out"
     fi
     if [ "$at" = 0 ]; then read -r -t 0.5 -u 7; else read -r -t 2 -u 7; fi
@@ -126,11 +143,13 @@ sync_one() { # $1=窗口
 sync_all() { local w; for w in $($T list-windows -a -F '#{window_id}' | sort -u); do sync_one "$w"; done; }
 
 line() {
-  local s want now
-  while IFS='|' read -r s want now; do
-    if [ "$want" = 1 ]; then [ "$now" = on ] || $T set -t "$s" status on
-    else [ "$now" = on ] && $T set -u -t "$s" status; fi
-  done < <($T list-sessions -F '#{session_id}|#{E:@one_line_want}|#{status}' 2>/dev/null)
+  local s want now old wide w0 w1 w2 lv
+  while IFS='|' read -r s want now old wide w0 w1 w2; do
+    if [ "$want" != 1 ]; then [ "$now" = on ] && $T set -u -t "$s" status; continue; fi
+    if [ "$w0" -le "$wide" ]; then lv=0; elif [ "$w1" -le "$wide" ]; then lv=1; elif [ "$w2" -le "$wide" ]; then lv=2; else lv=3; fi
+    [ "${old:-0}" = "$lv" ] || $T set -t "$s" @tab_level "$lv"
+    [ "$now" = on ] || $T set -t "$s" status on
+  done < <($T list-sessions -F '#{session_id}|#{E:@one_line_want}|#{status}|#{@tab_level}|#{window_width}|#{E:@tabs_w0}|#{E:@tabs_w1}|#{E:@tabs_w2}' 2>/dev/null)
 }
 
 case ${1:-} in
@@ -149,6 +168,9 @@ case ${1:-} in
     sync_all ;;
   sync) if [ -n "${2:-}" ]; then sync_one "$2"; else sync_all; fi ;;
   line) ;;
+  width)
+    look "$2" && [ -n "$bar" ] && [ "$count" -gt 1 ] && [ "$barw" != "$W" ] \
+      && [ "$($T display -p -t "$2" '#{window_zoomed_flag}')" = 0 ] && $T resize-pane -t "$bar" -x "$W" ;;
   go)
     to=$(sed -n "s/^${2//[^a-m]/} //p" "$RUN/jump" 2>/dev/null | head -n1)
     { [ -n "$to" ] && $T switch-client -c "${3:-}" -t "$to" 2>/dev/null; } || $T display-message "没有 M$2 这个窗口" ;;
@@ -166,7 +188,7 @@ case ${1:-} in
     elif [ "$($T show -wqv -t "$2" @quota_sidebar_open)" = 1 ]; then
       $T set -w -t "$2" @quota_sidebar off; clear_style "$2"
     fi ;;
-  *) echo "用法:quota-sidebar pane | toggle <窗口> | all | bar | line | go <字母> <客户端> | init | sync [窗口] | gone <窗口>" >&2; exit 2 ;;
+  *) echo "用法:quota-sidebar pane | toggle <窗口> | all | bar | width <窗口> | line | go <字母> <客户端> | init | sync [窗口] | gone <窗口>" >&2; exit 2 ;;
 esac
 line
 exit 0
