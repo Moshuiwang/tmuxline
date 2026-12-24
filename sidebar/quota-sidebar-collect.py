@@ -458,13 +458,13 @@ PANE_FORMAT = "P|" + "|".join(("#{window_id}", "#{session_id}", "#{window_index}
                                "#{s/[|]/ /:session_name}", "#{window_name}"))   # 与 Pane 逐项对应;名字放最后,里面可以有 |
 Window = collections.namedtuple("Window", "label name session index")
 # state:working 在干活 / background 说完了、后台命令或子代理还在跑 / asking 在问你 / approval 等你批准 / your_turn 说完了轮到你 / unknown
-Talk = collections.namedtuple("Talk", "agent id window pane state since seen subagents mark title cwd")
+Talk = collections.namedtuple("Talk", "agent id window pane state since seen subagents mark title cwd asked", defaults=[True])   # asked=False:刚打开,还没提过问
 SHELL_WAIT = 600   # 说完后后台命令挂满这么久还没停,就当作轮到你(常驻命令一直不会停)
 
 
 class Attention:
     """读 Claude 自己记的会话状态(~/.claude/sessions/<进程号>.json,官方没写明格式,字段不对就当没有),
-    分成:在干活(只写编号)、在问你、等你批准、说完了你还没看过的。看没看过按 tmux 里有没有切到那个窗口算,记在 <运行目录>/seen.json。"""
+    分成:在干活(只写编号)、在问你、等你批准、说完了轮到你(没看过黄点,看过灰点)。看没看过按 tmux 里有没有切到那个窗口算,记在 <运行目录>/seen.json。"""
 
     def __init__(self, folder, write=True):
         self.path = f"{folder}/seen.json" if folder else None
@@ -588,7 +588,7 @@ class Attention:
                 state = "your_turn" if status in ("idle", "shell") else "unknown"
             seen = not asked or at <= self.seen.get(sid, 0)
             talks.append(Talk("claude", sid, wid, pane, state, at, seen, len(row.subs.split()),
-                              subs.get(pane, ""), title, cwd))
+                              subs.get(pane, ""), title, cwd, asked))
         if self.parsed == self.files and set(self.seen) - alive:
             self.seen, changed = {k: v for k, v in self.seen.items() if k in alive}, True
         if changed:
@@ -603,27 +603,27 @@ class Attention:
     @staticmethod
     def lines(table, talks, now):
         """侧栏上的 (在干活的编号最多两行, 要你管的每个一行),只画 Claude。"""
-        stuck, turn, work = [], [], {}
+        stuck, turn, old, work = [], [], [], {}
         for x in talks:
             if x.agent != "claude":
                 continue
             if x.state in ("asking", "approval"):
                 stuck.append((x.since, "!" if x.state == "approval" else "?", x.window))
             elif x.state in ("working", "background"):
-                busy, mark = work.get(x.window, (False, ""))
-                work[x.window] = (busy or x.state == "working" or bool(x.mark), mark or x.mark)
-            elif x.state == "your_turn" and not x.seen and now - x.since >= 5:
-                turn.append((x.since, "\u25cf", x.window))
+                work[x.window] = work.get(x.window) or x.mark
+            elif x.state == "your_turn" and x.asked and now - x.since >= 5:
+                (old if x.seen else turn).append((x.since, YELLOW, x.window))
+        busy = {wid for _, _, wid in stuck + turn} | set(work)
+        old = [x for x in {wid: (at, DIM, wid) for at, _, wid in sorted(old, reverse=True)}.values() if x[2] not in busy]
         order = list(table)
         words = []
         for wid in sorted(work, key=order.index):
-            busy, mark = work[wid]
-            words.append(c(TEXT if busy else DIM, table[wid].label) + (c(AGY, mark) if mark else ""))
+            words.append(c(TEXT, table[wid].label) + (c(AGY, work[wid]) if work[wid] else ""))
         out = []
-        for at, mark, wid in sorted(stuck) + sorted(turn):
+        for at, kind, wid in sorted(stuck) + sorted(turn) + sorted(old):
             label, name = table[wid][:2]
             age = ago(int(now - at)).rstrip("前")
-            color = YELLOW if mark == "\u25cf" else RED
+            mark, color = (kind, RED) if kind in "?!" else ("\u25cf", kind)
             out.append(ends(c(color, mark) + " " + c(MUTED, label + ":") + c(TEXT, cut(name, W - 4 - width(label) - width(age))),
                             c(DIM, age)))
         return pack(words, 2), out

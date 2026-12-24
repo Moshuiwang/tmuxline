@@ -92,7 +92,10 @@ ses w2 shell "" 130; wait_for todo "2|" "后台还在跑,只写编号"
 $T set -p -t A:w2.1 @claude_sub_mark ✦³; ses w2 busy "" 0; wait_for todo "2³|" "在干活,带子代理个数"
 ses w2 idle "" 60; wait_for todo "2³|" "说完了但子代理还在跑,算在干活"; $T set -pu -t A:w2.1 @claude_sub_mark
 sleep 1; ses w2 idle "" 0; sleep 4; wait_for todo "● 2:w2 0m|" "做完了没看"
-$T select-window -t A:w2; sleep 2.5; $T select-window -t A:w1; wait_for todo "" "切过去看过就消失"
+wait_for "box -e | grep -a w2 | grep -ac '38;2;228;179;94m●'" 1 "没看过:黄点"
+$T select-window -t A:w2; sleep 2.5; $T select-window -t A:w1; wait_for todo "● 2:w2 0m|" "切过去看过:还列着"
+wait_for "box -e | grep -a w2 | grep -ac '38;2;108;112;134m●'" 1 "看过:黄点变灰点"
+f=$(ls "$TMP"/sessions/*.json | head -n1); sed -i 's/,"promptedAt":1//' "$f"; wait_for todo "" "刚打开没提过问的不列"
 $T new-session -d -s Z -n far -x 159 -y 41 -c "$TMP" "bash --norc"; sed "s/A:w2/x/;s/@[0-9]*[.]%[0-9]*/$($T display -p -t Z:far '#{window_id}.#{pane_id}')/" "$TMP"/sessions/*.json > "$TMP/z"
 sed 's/idle/waiting/' "$TMP/z" > "$TMP/sessions/$($T display -p -t Z:far '#{pane_pid}').json"; wait_for "todo | grep -c 'Ma:far'" 1 "别的会话编成 Ma"
 $U send-keys -t o C-b M-a; wait_for "$T display -p -c $($T list-clients -F '#{client_tty}') '#{client_session}'" Z "Ctrl-a Alt-a 跳过去"
@@ -114,6 +117,11 @@ wait_for "api '.windows[0] | [.label,.state,.needs_you,.blocked,.window_name] | 
 chk "$(api '[.accounts[].id] | join(" ")')" "claude codex codex2 agy" "接口:四个账号"
 chk "$(api '.accounts[0].limits[1] | [.id,.used_percent,.remaining_percent,.window_seconds] | map(tostring) | join(" ")')" "7d 85 15 604800" "接口:额度数字"
 chk "$(stat -c %a "$TMP/run/status.json" "$TMP/run/frame" | tr '\n' ' ')" "600 600 " "接口文件只有自己能读"
+blank() { side | sed '1d;/^─*$/d' | sed '/^? /,$d' | grep -c '^ *$'; }
+chk "$(blank)" 3 "放得下:账号之间有空行"
+rulers() { side | grep -c '^[57F][•·∣]'; }; R41=$(rulers)
+$U resize-window -t o -x 159 -y 32; wait_for "blank; side | grep -c '^? 2:w2'" "0
+1" "放不下:先去掉空行,对话还在"; chk "$(rulers)" "$R41" "去掉空行:标尺一条不少"
 $U resize-window -t o -x 159 -y 24; wait_for "side | grep -c '^? 2:w2'" 0 "窗口矮:先不列对话"
 chk "$(side | grep -c ^󰋊) $(side | grep -c '^Claude\|^Codex\|^AGY')" "1 4" "窗口矮:服务器状态和四个账号都在"
 $U resize-window -t o -x 159 -y 12; wait_for "side | grep -c '^Claude\|^Codex\|^AGY'" 1 "更矮:从最后一个账号起去掉"
