@@ -16,12 +16,17 @@ data() {
   echo "$NOW 41 1798122960 0 - - - 30 1798460244 - - - - 273 0" > "$TMP/a/tmux-agy-usage.dat"
 }
 data; out=$(once)
-chk "$(grep -c 预计 <<< "$out")" 4 "四个账号都有"
-chk "$(grep 预计 <<< "$out" | grep -o '[0-9]*%' | tr '\n' ' ')" "163% 249% 48% 188% " "预计"
+chk "$(grep -c → <<< "$out")" 4 "四个账号都有"
+chk "$(grep -o '→ *[0-9]*%' <<< "$out" | grep -o '[0-9]*%' | tr '\n' ' ')" "163% 249% 48% 188% " "预计"
 chk "$(python3 -c '
 import sys,unicodedata
 print({sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l) for l in sys.stdin.read().splitlines()})' <<< "$out")" "{11}" "每行正好 11 格"
-chk "$(grep -c '12-31' <<< "$out")" 1 "下周同一天重置写日期,不写周四"
+chk "$(grep '∣' <<< "$out" | tr '\n' '|')" "••••∣•· 2天|∣······ 6天|••··∣·· 2天|••∣···· 4天|" "进度:竖线右边的格数等于还剩的天数"
+chk "$(grep -oE '[0-9]+h[0-9]+m$|[0-9]+m$' <<< "$out" | tr '\n' ' ')" "6m 1h32m 5h0m 3h42m " "5 小时额度写还剩多久"
+for left in 85000:23h 1800:30m 86400:1天 517000:6天 604000:7天; do
+  echo "$NOW - - 50 $((NOW + ${left%:*})) - - - - - -" > "$TMP/c/tmux-claude-usage-api.dat"
+  chk "$(once | grep -m1 '∣' | grep -oE '[0-9]+(天|h|m)$')" "${left#*:}" "周额度剩 ${left%:*} 秒"
+done; data
 # 与底部状态栏逐项对照(把状态栏的预计改成一直显示),不同已用、燃速、周初周末
 for used in 0 7 33 85 100; do for left in 3600 200000 500000 560000 604000; do for rate in "- -" "0 50" "120 -" "900 97"; do
   echo "$NOW - - $used $((NOW + left)) - - $rate - -" > "$TMP/c/tmux-claude-usage-api.dat"

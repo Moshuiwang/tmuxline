@@ -22,8 +22,11 @@ set -g base-index 1
 setw -g pane-base-index 1
 source-file $ROOT/claude/tmux-status-stage-section.conf
 source-file $ROOT/sidebar/quota-sidebar.conf
+set -g status-right ""
+set -g status-format[1] ""
 set -g @quota_sidebar_cmd "bash $ROOT/sidebar/quota-sidebar.sh"
 C
+# 上面两行清掉状态栏里的脚本:否则它们会在测试里真的去查额度接口
 wait_for() { for _ in $(seq 60); do [ "$(eval "$1" 2>/dev/null)" = "$2" ] && break; sleep 0.1; done; chk "$(eval "$1")" "$2" "$3"; }
 visit() { local w; for w in w1 w2 w3; do $T select-window -t A:$w; sleep 0.2; done; $T select-window -t A:w1; }   # 尺寸只在切到那个窗口时才变
 panes() { $T list-panes -a -F '#{window_name}:#{pane_width}' | tr '\n' ' '; }
@@ -34,8 +37,8 @@ sleep 0.5
 chk "$(panes)" "w1:159 w2:159 " "默认不开"
 key() { $U send-keys -t o C-b "$1"; }
 key b; wait_for panes "w1:147 w1:11 w2:159 " "b 只开当前窗口"
-wait_for "$T capture-pane -p -t A:w1.2 | grep -c 预计" 4 "侧栏里有画面"
-chk "$($T capture-pane -p -t A:w1.2 | tail -n1 | grep -c 预计)" 1 "贴着底边放"
+wait_for "$T capture-pane -p -t A:w1.2 | grep -c →" 4 "侧栏里有画面"
+chk "$($T capture-pane -p -t A:w1.2 | tail -n1 | grep -c 3天)" 1 "贴着底边放"
 chk "$($T display -p -t A:w1 '#{pane_index}')" 1 "光标留在原处"
 chk "$($T display -p -t A:w1 '#{E:@tab}')" "1:w1" "标签不多出分屏数"
 key B; wait_for panes "w1:147 w1:11 w2:147 w2:11 " "B 全部打开"
@@ -66,4 +69,5 @@ chk "$($T show -wqv -t A:w3 pane-border-lines)" "" "关掉后窗口设置还原"
 for _ in $(seq 100); do pgrep -f "quota-sidebar-collect.py $TMP/run" >/dev/null || break; sleep 0.1; done
 chk "$(pgrep -fc "quota-sidebar-collect.py $TMP/run")" 0 "全关后后台退出"
 chk "$(cat "$TMP/run/error.log" 2>/dev/null)" "" "后台没有报错"
+chk "$(find "$TMP" -name "*.last" | wc -l)" 0 "测试没有触发额度查询"
 exit $fail

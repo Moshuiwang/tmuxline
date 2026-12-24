@@ -30,9 +30,9 @@ TICK, NET_EVERY = 5, 60
 WEEK, EARLY, DAY = 604800, 86400, 86400
 RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#45475a"
+DOT = "#585b70"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#a6e3a1"
-WEEKDAY = "一二三四五六日"
 
 DEFAULTS = {
     "TIMEZONE": "UTC", "USED_YELLOW": 50, "USED_RED": 80, "STALE_DIM": 1800,
@@ -177,24 +177,53 @@ def accounts(conf, now):
     return out
 
 
-def reset_text(reset, now, week):
-    reset = (reset + 30) // 60 * 60   # 接口给的时刻会差一两秒,四舍五入到整分
-    at, today = time.localtime(reset), time.localtime(now)
-    if not week or (at.tm_year, at.tm_yday) == (today.tm_year, today.tm_yday):
-        return time.strftime("%H:%M", at)
-    if at.tm_wday == today.tm_wday:   # 下周同一天,写「周四」会被看成今天
-        return time.strftime("%m-%d", at)
-    return "周" + WEEKDAY[at.tm_wday]
+def left_text(reset, now, week):
+    """离重置还有多久。5 小时额度精确到分钟;周额度只写天数(四舍五入),不足 1 天写小时。"""
+    minutes = max(1, (reset - now + 30) // 60)
+    if minutes < 60:
+        return f"{minutes}m"
+    if not week:
+        return f"{minutes // 60}h{minutes % 60}m"
+    return f"{minutes // 60}h" if minutes < 1440 else f"{days_left(reset, now)}天"
 
 
-def quota_line(used, reset, now, color, stale, conf, week):
-    if used is not None and reset is not None and reset <= now:
-        return ends(c(DIM, "\U000f0130  --"), c(DIM, "已重置"))
-    if used is None:
-        return ends(c(DIM, "\U000f0130  --"), c(DIM, "--"))
+def days_left(reset, now):
+    return (reset - now + DAY // 2) // DAY if reset - now >= DAY else 0
+
+
+def track(used, reset, now, color, stale):
+    """7 格,一格一天:粗点 = 已用,细点 = 没用,短竖线 = 今天;竖线右边有几格就还剩几天。"""
+    tick = None if reset is None else 6 - min(6, days_left(reset, now))
+    return "".join(
+        c(MUTED if stale else TEXT, "\u2223") if i == tick
+        else c(DIM if stale else color, "\u2022") if (i + 0.5) * 100 / 7 <= used
+        else c(DOT, "\u00b7")
+        for i in range(7))
+
+
+def used_text(used, color, stale, conf):
     shown = DIM if stale else level(used, conf["USED_YELLOW"], conf["USED_RED"])
-    when = reset_text(reset, now, week) if reset is not None else "--"
-    return ends(c(DIM if stale else color, pie(used)) + c(shown, f"{min(used, 999):3d}%"), c(DIM, when))
+    return c(DIM if stale else color, pie(used)) + c(shown, f"{min(used, 999):3d}%")
+
+
+def h5_line(used, reset, now, color, stale, conf):
+    if used is None or (reset is not None and reset <= now):
+        return ends(c(DIM, "\U000f0130  --"), c(DIM, "--" if used is None else "已重置"))
+    return ends(used_text(used, color, stale, conf),
+                c(DIM if stale else MUTED, left_text(reset, now, False) if reset is not None else "--"))
+
+
+def week_lines(used, reset, pred, now, color, stale, conf):
+    if used is None or (reset is not None and reset <= now):
+        return [ends(c(DIM, "\U000f0130  --"), c(DIM, "--" if used is None else "已重置")),
+                ends(c(DOT, "\u00b7" * 7), c(DIM, "--"))]
+    if pred is None:
+        guess = c(DIM, "  --")
+    else:
+        guess = c(DIM, "\u2192") + c(DIM if stale else level(pred, 100, 120, MUTED), f"{pred:3d}%")
+    return [ends(used_text(used, color, stale, conf), guess),
+            ends(track(used, reset, now, color, stale),
+                 c(DIM if stale else MUTED, left_text(reset, now, True) if reset is not None else "--"))]
 
 
 def quota_blocks(conf, now):
@@ -208,14 +237,8 @@ def quota_blocks(conf, now):
         stale = gap > conf["STALE_DIM"]
         note = c(YELLOW, ago(gap)) if stale else c(MUTED, cut(right, W - 2))
         title = ends(c(DIM if stale else color, cut(left, W - width(note) - (0 if stale else 1))), note)
-        if pred is None:
-            guess = c(DIM, "--")
-        else:
-            guess = c(DIM if stale else level(pred, 100, 120, MUTED), f"{pred}%")
-        blocks.append([title,
-                       quota_line(p5, r5, now, color, stale, conf, False),
-                       quota_line(p7, r7, now, color, stale, conf, True),
-                       ends(c(MUTED, "预计"), guess)])
+        blocks.append([title, h5_line(p5, r5, now, color, stale, conf),
+                       *week_lines(p7, r7, pred, now, color, stale, conf)])
     return blocks
 
 
