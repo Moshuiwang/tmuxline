@@ -71,6 +71,17 @@ for name in NAMES + ["", "🇹🇿tz", "👀" * 9, "很长的会话名字啊啊"
     for up in ("", "1M", "23H", "100Y"):
         check(f"会话 {name} {up}", q.head_line(name, up))
 
+# 顺序:卡住 → 没看过 → 看过;看过的灰点;同一窗口别处已列就不重复;没提过问的不列;后台还在跑的和在干活的一排
+def talk(i, state, old, seen=False, asked=True):
+    return q.Talk("claude", f"{i}-{old}", f"@{i}", f"%{i}", state, NOW - old, seen, 0, "", "", "", asked)
+table = {f"@{i}": q.Window(str(i), "w", "x", str(i)) for i in range(1, 9)}
+work, todo = Q.lines(table, [talk(1, "your_turn", 900, True), talk(2, "your_turn", 60), talk(3, "asking", 30), talk(4, "your_turn", 9000, asked=False),
+                             talk(5, "background", 10), talk(6, "working", 10), talk(6, "your_turn", 99, True), talk(2, "your_turn", 500, True),
+                             talk(7, "your_turn", 9999, True)], NOW)
+got = [clean(x).split(":")[0].strip() for x in todo], [clean(x).strip() for x in work], [i for i, x in enumerate(todo) if q.c(q.DIM, "\u25cf") in x]
+if got != (["? 3", "\u25cf 2", "\u25cf 7", "\u25cf 1"], ["5 6"], [2, 3]):
+    bad.append(("对话顺序", str(got), 0))
+
 # 看没看过:十分钟内按过键的客户端,眼前的窗口才算在看;窗口名里有 | 也不错位
 import types
 att = Q(None)

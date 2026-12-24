@@ -43,19 +43,20 @@ if [ -z "$RUN" ]; then
 fi
 STATE=${QUOTA_SIDEBAR_STATE:-$HOME/.local/state/quota-sidebar}
 
-# 把三段拼成 V。放不下时按重要性从下往上舍:先少列对话,再从最后一个账号起去掉标尺,再从最后一个账号起整个去掉,机器和网络留到最后。
+# 把三段拼成 V。放不下时先去掉账号之间的空行,再按重要性从下往上舍:先少列对话,再从最后一个账号起去掉标尺,再从最后一个账号起整个去掉,机器和网络留到最后。
 # 用 show_pane 的 L(整个文件,已去掉标题行)rows nm nw na sizes
 fit() {
-  local n=${#sizes[@]} i need at=2 room hide used=0 w
+  local n=${#sizes[@]} i need at=2 room hide used=0 w gap=1
   local -a keep
   need=$((nm + (n > 0 ? n : 0)))   # 分隔线 1 行 + 账号之间空行 n-1 行
   for ((i = 0; i < n; i++)); do keep[i]=${sizes[i]%/*}; need=$((need + keep[i])); done
+  if [ "$n" -gt 1 ] && [ $((need + (nw + na > 0 ? 1 + nw + na : 0))) -gt "$rows" ]; then gap=0; need=$((need - n + 1)); fi
   for ((i = n - 1; i >= 0 && need > rows; i--)); do need=$((need - keep[i] + ${sizes[i]#*/})); keep[i]=${sizes[i]#*/}; done
-  for ((i = n - 1; i >= 0 && need > rows; i--)); do need=$((need - keep[i] - 1)); keep[i]=0; done
+  for ((i = n - 1; i >= 0 && need > rows; i--)); do need=$((need - keep[i] - (gap || i == 0 ? 1 : 0))); keep[i]=0; done
   V=("${L[@]:2:nm < rows ? nm : rows}"); at=$((2 + nm))
   for ((i = 0; i < n; i++)); do
     if [ "${keep[i]}" -gt 0 ]; then
-      if [ "$used" = 0 ]; then V+=("${L[1]}"); used=1; else V+=("              "); fi
+      if [ "$used" = 0 ]; then V+=("${L[1]}"); used=1; elif [ "$gap" = 1 ]; then V+=("              "); fi
       V+=("${L[@]:at:keep[i]}")
     fi
     at=$((at + ${sizes[i]%/*}))
