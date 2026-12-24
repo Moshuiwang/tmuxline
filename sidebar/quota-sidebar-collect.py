@@ -12,7 +12,9 @@
 import fcntl
 import http.client
 import os
+import json
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -222,6 +224,7 @@ class Machine:
     def __init__(self):
         self.cpu_prev = self.cpu_now()
         self.net = {}       # 名字 → 毫秒;False 不通;没有这个名字 = 还没测完
+        self.link = None    # 北京那条线:True 走 Tailscale 直连,False 走 Tailscale 绕中转,None 不走 Tailscale
         self.history = {}   # 名字 → 最近 10 次各成功了几成
         self.net_at = 0
         self.net_thread = None
@@ -297,6 +300,19 @@ class Machine:
             conn.close()
         return (max(1, round(min(times))) if times else False), len(times) / 2
 
+    @staticmethod
+    def tailscale_link(host):
+        """问本机的 Tailscale:直连返回 True,绕中转返回 False,不走 Tailscale 或问不到返回 None。"""
+        try:
+            ip = socket.gethostbyname(host)
+            out = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=5).stdout
+            for peer in (json.loads(out).get("Peer") or {}).values():
+                if ip in (peer.get("TailscaleIPs") or []):
+                    return bool(peer.get("CurAddr"))
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            pass
+        return None
+
     def measure_net(self, host):
         def run(name, measure, *args):
             ms, good = measure(*args)
@@ -311,6 +327,7 @@ class Machine:
             job.start()
         for job in jobs:
             job.join()
+        self.link = self.tailscale_link(host) if host else None   # 放在 ping 之后问,这时线路是刚用过的
 
     def tick_net(self, host):
         if time.monotonic() - self.net_at >= NET_EVERY or not self.net_at:
@@ -330,7 +347,8 @@ class Machine:
             right = c(RED, "断")
         else:
             right = c(level(ms, yellow, red), f"{ms}ms" if ms < 1000 else f"{ms / 1000:.1f}s")
-        return ends(c((RED, RED, YELLOW, GREEN)[bars], SIGNAL[bars]) + " " + c(MUTED, name), right)
+        mark = c(GREEN if self.link else YELLOW, "\u1d40") if name == "BJ" and self.link is not None else ""
+        return ends(c((RED, RED, YELLOW, GREEN)[bars], SIGNAL[bars]) + " " + c(MUTED, name) + mark, right)
 
     def lines(self, conf):
         cpu, mem, disk, temp = self.cpu(), self.memory(), self.disk(), self.temperature()

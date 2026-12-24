@@ -47,7 +47,12 @@ for ms, past in ((415, [1] * 10), (415, [1] * 9 + [0]), (1400, [1, 0, 0]), (Fals
     line = m.net_line("BJ", 600, 1000)
     assert q.width(line) == 11
     line = re.sub(r"\033\[[0-9;]*m", "", line); print(q.SIGNAL.index(line[0]), line[1:].split())
+m.net, m.history = {"BJ": 415}, {"BJ": [1]}
+for link, color in ((True, q.GREEN), (False, q.YELLOW)):
+    m.link = link; line = m.net_line("BJ", 600, 1000)
+    assert q.width(line) == 11 and q.c(color, "ᵀ") in line
+print("角标")
 P
 )
-chk "$(tr '\n' ' ' <<< "$net")" "3 ['BJ', '415ms'] 2 ['BJ', '415ms'] 1 ['BJ', '1.4s'] 0 ['BJ', '断'] 0 ['BJ', '…'] " "信号塔格数和延迟"
+chk "$(tr '\n' ' ' <<< "$net")" "3 ['BJ', '415ms'] 2 ['BJ', '415ms'] 1 ['BJ', '1.4s'] 0 ['BJ', '断'] 0 ['BJ', '…'] 角标 " "信号塔格数、延迟、直连绿 / 中转黄的角标"
 exit $fail
