@@ -20,7 +20,7 @@ pid=$!
 bash "$usage" --idle
 wait "$pid"
 bash "$usage" --idle
-diff -u <(printf '%s\n' '.codex tmux-codex-quota' '.codex-2 tmux-codex-quota-2' agy) <(sort "$HOME/calls")
+diff -u <(printf '%s\n' '.codex tmux-codex-quota' '.codex-2 tmux-codex-quota-2' agy) <(LC_ALL=C sort "$HOME/calls")
 last="$HOME/.local/state/tmux-codex-quota/tmux-codex-usage.last"
 echo $(($(date +%s)-1801)) > "$last"
 bash "$usage" --idle
