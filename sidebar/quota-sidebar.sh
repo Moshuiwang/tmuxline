@@ -19,6 +19,18 @@ if [ -z "$RUN" ]; then
 fi
 STATE=${QUOTA_SIDEBAR_STATE:-$HOME/.local/state/quota-sidebar}
 
+# 放不下时:先少列几个对话(至少留 2 个),再去掉机器和网络,额度留到最后。用 show_pane 的 L rows nm nq na
+fit() {
+  local room=$((rows - nm - nq)) hide more
+  if [ "$room" -lt $((na < 3 ? na : 3)) ]; then L=("${L[0]}" "${L[@]:nm+1}"); nm=0; room=$((rows - nq)); fi
+  if [ "$na" -gt "$room" ]; then
+    if [ "$room" -lt 2 ]; then L=("${L[@]:0:nm+nq+1}"); return; fi
+    hide=$((na - room + 1))   # 最后一行让给「还有 N 个」
+    more="还有 $hide 个"; [ "$hide" -lt 10 ] && more+="     " || more+="    "
+    L=("${L[@]:0:nm+nq+room}" "$more")
+  fi
+}
+
 show_pane() {
   mkdir -p "$RUN" || exit 1
   exec 8>>"$RUN/readers"; flock -s 8           # 表示有人在看;进程没了锁自动放开
@@ -27,22 +39,20 @@ show_pane() {
   trap 'last=; resized=1' WINCH
   stty -echo 2>/dev/null
   printf '\033[?25l\033[?7l\033[2J'
-  local last="" resized=1 rows=24 started=0 f i top body out
+  local last="" resized=1 rows=24 started=0 i top body out at nm nq na
   local -a L
   while :; do
     [ "$resized" = 1 ] && { resized=0; read -r rows _ < <(stty size 2>/dev/null); [[ ${rows:-} =~ ^[1-9][0-9]*$ ]] || rows=24; }
     L=()
-    for f in 0 1; do
-      [ -r "$RUN/frame.$f" ] && mapfile -t L < "$RUN/frame.$f"
-      [ $(( ${#L[@]} - 1 )) -le "$rows" ] && break
-    done
-    if [[ ! ${L[0]:-} =~ ^[0-9]+$ ]] || [ $((EPOCHSECONDS - L[0])) -gt 20 ]; then
+    [ -r "$RUN/frame" ] && mapfile -t L < "$RUN/frame"
+    read -r at nm nq na <<< "${L[0]:-}"
+    if [[ ! "${at:-} ${nm:-} ${nq:-} ${na:-}" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]] || [ $((EPOCHSECONDS - at)) -gt 20 ]; then
       if [ $((EPOCHSECONDS - started)) -ge 10 ]; then
         started=$EPOCHSECONDS
         setsid -f /usr/bin/python3 "${SELF%/*}/quota-sidebar-collect.py" "$RUN" </dev/null >/dev/null 2>"$RUN/error.log" 7>&- 8>&-
       fi
-      L=(0 "启动中        ")
-    fi
+      at=0; L=(0 "启动中        ")
+    elif [ $((nm + nq + na)) -gt "$rows" ]; then fit; fi
     body=${L[*]:1}
     if [ "$body" != "$last" ]; then
       last=$body; out=$'\033[?2026h'
@@ -51,7 +61,7 @@ show_pane() {
       for ((i = 1; i < ${#L[@]} && i <= rows; i++)); do out+=$'\033['"$((top + i));1H${L[i]}"; done
       printf '%s\033[?2026l' "$out"
     fi
-    if [ "${L[0]}" = 0 ]; then read -r -t 0.5 -u 7; else read -r -t 2 -u 7; fi
+    if [ "$at" = 0 ]; then read -r -t 0.5 -u 7; else read -r -t 2 -u 7; fi
   done
 }
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # 额度侧栏画面测试:数字、旧数、缺数。用临时目录,不碰真实缓存。
 ROOT=$(cd "$(dirname "$0")/.." && pwd); TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-export PYTHONDONTWRITEBYTECODE=1 TMUX_CLAUDE_DIR=$TMP/c TMUX_CODEX_STATE_DIR=$TMP/x TMUX_AGY_STATE_DIR=$TMP/a
+export PYTHONDONTWRITEBYTECODE=1 TMUX_CLAUDE_DIR=$TMP/c TMUX_CODEX_STATE_DIR=$TMP/x TMUX_AGY_STATE_DIR=$TMP/a QUOTA_SIDEBAR_SESSIONS=$TMP/none
 mkdir -p "$TMP"/{c,x,x-2,a}
 printf 'TIMEZONE=Asia/Shanghai\nSIDEBAR_PING=\n' > "$TMP/c/tmuxline.conf"
 fail=0
@@ -16,12 +16,17 @@ data() {
   echo "$NOW 41 1798122960 0 - - - 30 1798460244 - - - - 273 0" > "$TMP/a/tmux-agy-usage.dat"
 }
 data; out=$(once)
-chk "$(grep -c ∣ <<< "$out")" 8 "四个账号都有"
+chk "$(grep -c "^[57F][•·∣]" <<< "$out")" 9 "四个账号的标尺都有,Claude 多一条 F"
 chk "$(grep -c "预计\|→" <<< "$out")" 0 "不显示预计"
 chk "$(python3 -c '
 import sys,unicodedata
 print({sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l) for l in sys.stdin.read().splitlines()})' <<< "$out")" "{14}" "每行正好 14 格"
-chk "$(grep '∣' <<< "$out" | tr '\n' ' ')" "••••·········∣ •••••••••∣••·· ••••·····∣···· •∣············ ∣············· ••••·····∣···· •••∣••········ ••••·∣········ " "标尺:粗点是已用,竖线是现在,5 小时在上、7 天在下,一样长"
+chk "$(grep '^[57F][•·∣]' <<< "$out" | tr '\n' ' ')" "5•••·········∣ 7••••••••∣••·· F••••••··∣···· 5•••·····∣···· 7∣············ 5············· 7•••·····∣···· 5••∣••········ 7•••·∣········ " "标尺:第一格是限额种类,粗点是已用,竖线是现在"
+# 限额有几条画几条:没有 5 小时的不画,AGY 有两种周额度就画两条
+echo "$NOW - - 15 1798652582 - -" > "$TMP/x/tmux-codex-usage.dat"
+echo "$NOW - - 60 1798460244 - - 30 1798460244 - - - - - -" > "$TMP/a/tmux-agy-usage.dat"
+chk "$(once | sed '1,/─/d' | grep '^[^ ][•·∣]' | cut -c1 | tr -d '\n')" "57F7573G" "限额条数可以多可以少"
+data
 chk "$(grep -oE '[0-9]+% +[今明一二三四五六日] ?[0-9:]+$' <<< "$out" | tr -s ' ' | tr '\n' '|')" "85% 日02:00|15% 四01:43|31% 日06:03|30% 一20:17|" "周额度写哪天几点重置(同底部状态栏,去掉周字和空格)"
 chk "$(grep -oE '[0-9]+h[0-9]+m$|[0-9]+m$' <<< "$out" | tr '\n' ' ')" "6m 1h32m 5h0m 3h42m " "5 小时额度写还剩多久"
 for at in "1798110000:今19:00" "1798130000:明00:33" "1798652582:四01:43"; do

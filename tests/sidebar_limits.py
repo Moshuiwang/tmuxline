@@ -40,10 +40,20 @@ cases += [tuple(random.choice(x) for x in (USED, LEFT, AGE, NAMES)) for _ in ran
 for used, left, age, name in cases:
     reset = None if left is None else NOW + left
     conf["SIDEBAR_CLAUDE"] = name
-    q.read_row = lambda path, n, a=age, u=used, r=reset: ([NOW - a, u, r, u, r] + [None] * 10)[:n] if "claude-usage-api" in path else None
+    q.read_row = lambda path, n, a=age, u=used, r=reset: ([NOW - a, u, r, u, r, u, r] + [None] * 10)[:n] if "claude-usage-api" in path else None
     for block in q.quota_blocks(conf, NOW):
         for line in block:
             check(f"已用 {used} 剩 {left} 旧 {age} 名字 {name}", line)
+
+# 对话名字也取极端值
+att = q.Attention(None)
+att.since = 0
+for name, index in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["", "3", "12", "123"]):
+    for status, why, old in (("waiting", "input needed", 0), ("waiting", "permission prompt", 99999), ("idle", "", 10**7), ("idle", "", 700)):
+        att.windows = lambda i=index, n=name: ({"@1": (i, n)}, set())
+        att.sessions = lambda s=status, w=why, o=old: iter([("s", "@1", s, w, NOW - o, True)])
+        for line in att.lines(NOW):
+            check(f"对话 {index}{name} {status}", line)
 
 m = q.Machine()
 for v in (0, 9, 99, 100):
@@ -62,7 +72,7 @@ for ms in (False, 1, 999, 1000, 9999, 10000, 99999, 10**7):
 # 上面用自己的算法量宽度;再让 tmux 实际排一遍,以它的光标位置为准
 sock = f"sidebarlimit{os.getpid()}"
 lines = [v for k, v in seen.items() if k.strip()]
-picked = [x for x in lines if re.search(r"100|999|[一-龥]{3}|前|没|断|\.\ds|\u0301|°", clean(x[1]))][:60] + random.sample(lines, 30)
+picked = [x for x in lines if re.search(r"100|999|[一-龥]{3}|前|没|断|\.\ds|\u0301|°|[?!\u2713]", clean(x[1]))][:120] + random.sample(lines, 30)
 with tempfile.TemporaryDirectory() as d:
     with open(f"{d}/p.py", "w") as f:
         f.write("import sys,termios,tty,re\ntty.setraw(0)\nout=[]\n"

@@ -4,7 +4,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); I=sidebartest$$; O=sidebartest$$o
 TMP=$(mktemp -d)
 export QUOTA_SIDEBAR_STATE=$TMP/state QUOTA_SIDEBAR_RUN=$TMP/run TMUX_CLAUDE_DIR=$TMP/c TMUX_CODEX_STATE_DIR=$TMP/x TMUX_AGY_STATE_DIR=$TMP/a
 export TMUXLINE_SOCKET=$I TMUXLINE_STATE_DIR=$TMP/snap TMUXLINE_CLAUDE_SESSIONS=$TMP/none TMUXLINE_CLAUDE_CMD="echo R"
-unset TMUX TMUX_PANE
+export QUOTA_SIDEBAR_SESSIONS=$TMP/sessions
+unset TMUX TMUX_PANE QUOTA_SIDEBAR_TMUX
+mkdir -p "$TMP/sessions"
 mkdir -p "$TMP"/{state,run,c,x,x-2,a}
 printf 'TIMEZONE=Asia/Shanghai\nSIDEBAR_PING=\n' > "$TMP/c/tmuxline.conf"
 T="tmux -L $I"; U="tmux -L $O -f /dev/null"
@@ -38,8 +40,8 @@ sleep 0.5
 chk "$(panes)" "w1:159 w2:159 " "默认不开"
 key() { $U send-keys -t o C-b "$1"; }
 key b; wait_for panes "w1:144 w1:14 w2:159 " "b 只开当前窗口"
-wait_for "$T capture-pane -p -t A:w1.2 | grep -c ∣" 8 "侧栏里有画面"
-chk "$($T capture-pane -p -t A:w1.2 | tail -n1 | grep -c ∣)" 1 "贴着底边放"
+wait_for "$T capture-pane -p -t A:w1.2 | grep -c ^[57][•·∣]" 8 "侧栏里有画面"
+chk "$($T capture-pane -p -t A:w1.2 | tail -n1 | grep -c "^7")" 1 "贴着底边放"
 chk "$($T display -p -t A:w1 '#{pane_index}')" 1 "光标留在原处"
 chk "$($T display -p -t A:w1 '#{E:@tab}')" "1:w1" "标签不多出分屏数"
 bar() { $U capture-pane -p -t o | tail -n2 | grep -o '<[a-z]*>' | tr '\n' ' '; }
@@ -51,6 +53,22 @@ key u; wait_for bar "<top> <bottom> " "一直显示:侧栏和底部都有"
 key u; $T select-window -t A:w2; wait_for bar "" "一直不显示:没开侧栏也没有"
 $T set -gu @quota_bar; $T run-shell '#{@quota_sidebar_cmd} init'; chk "$($T show -gv @quota_bar)" off "重载后记得是哪一档"
 key u; chk "$(sleep 0.5; cat "$TMP/state/bar")" auto "再按回到自动"; $T select-window -t A:w1
+# 要你管的对话:用假的会话文件,进程号借测试分屏里的 shell(它的 TMUX 就是测试服务端)
+ses() { # $1=窗口 $2=状态 $3=等什么 $4=几秒前
+  local pid pane wid; read -r pid pane wid < <($T list-panes -t "A:$1" -F '#{pane_pid} #{pane_id} #{window_id}' | head -n1)
+  printf '{"kind":"interactive","sessionId":"%s","tmux":"A:%s.%s","status":"%s","waitingFor":"%s","statusUpdatedAt":%s000,"promptedAt":1}' "$1" "$wid" "$pane" "$2" "$3" $(($(date +%s) - $4)) > "$TMP/sessions/$pid.json"
+}
+todo() { $T capture-pane -p -t A:w1.2 | sed '1,/^─/d' | sed '1,/^─/d' | tr -s ' ' | tr '\n' '|'; }
+wait_for todo "" "没有要管的,整块不显示"
+ses w2 waiting "input needed" 130; wait_for todo "? 2w2 2m|" "在问你"
+ses w2 waiting "permission prompt" 130; wait_for todo "! 2w2 2m|" "等你批准"
+ses w2 shell "" 130; wait_for todo "" "后台还在跑,不列"
+sleep 1; ses w2 idle "" 0; wait_for todo "✓ 2w2 0m|" "做完了没看"
+$T select-window -t A:w2; sleep 2.5; $T select-window -t A:w1; wait_for todo "" "切过去看过就消失"
+echo '{bad' > "$TMP/sessions/1.json"; ses w2 waiting "input needed" 0; wait_for todo "? 2w2 0m|" "坏文件不影响"
+$U resize-window -t o -x 159 -y 24; wait_for "$T capture-pane -p -t A:w1.2 | grep -c '^? 2w2'" 1 "窗口矮:对话还在"
+chk "$($T capture-pane -p -t A:w1.2 | grep -c BJ\\\|GGL)" 0 "窗口矮:先去掉机器和网络"
+$U resize-window -t o -x 159 -y 41; rm -f "$TMP"/sessions/*; wait_for todo "" "对话关了就不列"
 key B; wait_for panes "w1:144 w1:14 w2:144 w2:14 " "B 全部打开"
 chk "$(pgrep -fc "quota-sidebar-collect.py $TMP/run")" 1 "后台只有一份"
 $T new-window -d -t A: -n w3 -c "$TMP" "bash --norc"; wait_for panes "w1:144 w1:14 w2:144 w2:14 w3:144 w3:14 " "新窗口自动带上"
