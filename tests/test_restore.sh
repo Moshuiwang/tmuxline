@@ -17,14 +17,17 @@ $T split-window -d -t Cote:work -c "$TMP/a" 'sleep 300'
 $T new-window -d -t Cote: -n mon -c "$TMP/b" "bash -c 'sleep 301; true'"
 $T split-window -d -t Cote:mon -c "$TMP/b" "bash -c 'tail -f /dev/null; true'"
 $T split-window -d -t Cote:mon.1 -c "$TMP/b" "bash -c 'sleep 302; true'"
+# 窗口命令直接就是 Claude(没有外层 shell),它自己就是分屏进程
+$T new-window -d -t Cote: -n direct -c "$TMP/b" 'exec sleep 303'
 sleep 0.3
 for _ in $(seq 20); do [ -s "$TMP/pid" ] && break; sleep 0.1; done
 printf '{"pid":%s,"sessionId":"sid-123","cwd":"%s","kind":"interactive"}\n' "$(cat "$TMP/pid")" "$TMP/a" > "$TMP/sessions/1.json"
+printf '{"pid":%s,"sessionId":"sid-direct","cwd":"%s","kind":"interactive"}\n' "$($T display -p -t Cote:direct '#{pane_pid}')" "$TMP/a" > "$TMP/sessions/3.json"
 printf '{"pid":999999,"sessionId":"dead","cwd":"/","kind":"interactive"}\n' > "$TMP/sessions/2.json"
 
 bash "$ROOT/tmux/tmuxline-snapshot.sh"
 snap=$(cut -f1,3,5,6,7,8 "$TMP/state/snapshot.tsv" | tr '\t' ' ' | tr '\n' '|')
-chk "$snap" "Cote ops 0 $TMP/a sid-123 -|Cote work 0 $TMP/b - -|Cote work 1 $TMP/a - -|Cote mon 0 $TMP/b - sleep 301|Cote mon 1 $TMP/b - -|Cote mon 2 $TMP/b - sleep 302|" "存档:窗口、分屏、目录、Claude 会话号、白名单程序;已退出的 Claude 与白名单外程序不记"
+chk "$snap" "Cote ops 0 $TMP/a sid-123 -|Cote work 0 $TMP/b - -|Cote work 1 $TMP/a - -|Cote mon 0 $TMP/b - sleep 301|Cote mon 1 $TMP/b - -|Cote mon 2 $TMP/b - sleep 302|Cote direct 0 $TMP/a sid-direct -|" "存档:窗口、分屏、目录、Claude 会话号、白名单程序;已退出的 Claude 与白名单外程序不记"
 
 # 断电:服务端没了,存档不能被覆盖
 $T kill-server
@@ -34,11 +37,14 @@ chk "$(cmp -s "$TMP/before" "$TMP/state/snapshot.tsv" && echo same)" "same" "tmu
 
 # 恢复
 bash "$ROOT/tmux/tmuxline-restore.sh" >/dev/null
-chk "$($T list-windows -t Cote -F '#{window_name}' | tr '\n' ' ')" "ops work mon " "恢复:窗口顺序与名字"
+chk "$($T list-windows -t Cote -F '#{window_name}' | tr '\n' ' ')" "ops work mon direct " "恢复:窗口顺序与名字"
 chk "$($T list-panes -t Cote:work | wc -l)" "2" "恢复:work 窗口两个分屏"
 chk "$($T display -p -t Cote:work.0 '#{pane_current_path}')" "$TMP/b" "恢复:分屏目录"
 for _ in $(seq 100); do $T capture-pane -p -t Cote:ops | grep -q '^RESUMED --resume sid-123' && break; sleep 0.1; done
 $T capture-pane -p -t Cote:ops > "$TMP/pane"; chk "$(grep -c "^RESUMED --resume sid-123" "$TMP/pane")" "1" "恢复:原 Claude 分屏执行 --resume 原会话号"
+
+for _ in $(seq 100); do $T capture-pane -p -t Cote:direct | grep -q '^RESUMED --resume sid-direct' && break; sleep 0.1; done
+chk "$($T capture-pane -p -t Cote:direct | grep -c '^RESUMED --resume sid-direct')" "1" "恢复:窗口直接就是 Claude 时也接回原会话"
 
 for _ in $(seq 100); do $T display -p -t Cote:mon.0 '#{pane_current_command}' | grep -qx sleep && break; sleep 0.1; done
 chk "$($T display -p -t Cote:mon.0 '#{pane_current_command}')" "sleep" "恢复:白名单程序重新启动"
@@ -51,5 +57,5 @@ chk "$(flock -n "$TMP/state/run.lock" echo free)" "free" "恢复后 tmux 服务�
 
 # 再跑一次:会话已存在,不重复建
 bash "$ROOT/tmux/tmuxline-restore.sh" >/dev/null
-chk "$($T list-windows -t Cote | wc -l)" "3" "重复运行不重复建窗口"
+chk "$($T list-windows -t Cote | wc -l)" "4" "重复运行不重复建窗口"
 exit $fail

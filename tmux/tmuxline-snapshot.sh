@@ -51,6 +51,9 @@ for pid in "${!cid[@]}"; do
     p=$pp
   done
 done
+# 2026-12-24 tz:窗口命令直接就是 Claude 时(没有外层 shell),它自己就是分屏进程,父进程链里找不到。
+# 放在后面写,盖过它自己派生出来的 Claude。
+for pid in "${!cid[@]}"; do pane_sid[$pid]=${cid[$pid]}; pane_cwd[$pid]=${ccwd[$pid]}; done
 
 tmp="$STATE/snapshot.tsv.tmp"
 : > "$tmp"
