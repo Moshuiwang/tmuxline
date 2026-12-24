@@ -1,3 +1,5 @@
+> 旧稿，已被 [prd.md](prd.md) 取代，只留作历史。
+
 # 额度侧栏设计稿 v5
 
 > 2026-12-24 从 ops 仓库搬来（原 `providers/servers/tz/tmux-quota-sidebar/`，ops #223），以后只在这里改。与 [README](README.md) 冲突时以 README 为准。
