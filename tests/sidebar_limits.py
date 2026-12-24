@@ -30,7 +30,7 @@ def check(what, line):
 USED = [None, 0, 1, 9, 10, 50, 80, 99, 100, 101, 999, 1000, 10**12]
 LEFT = [None, -10**9, -1, 0, 1, 59, 3599, 3600, 17999, 18000, 86399, 86400, 604800, 691200, 691201, 10**15]
 AGE = [0, 1800, 1801, 3599, 3600, 86399, 86400, 86401, 10**9, -500]
-NAMES = ["Claude 20x", "Claude", "A", "Moshui-Enterprise Business", "ABCDEFGHIJKLMNOPQRST", "我的克劳德账号 企业版套餐",
+NAMES = ["Claude 20x", "Claude", "A", "Someone-Enterprise Business", "ABCDEFGHIJKLMNOPQRST", "我的克劳德账号 企业版套餐",
          "X 一二三四五六七八九十", "名 " + "长" * 40, "e\u0301" * 8 + " Pro", "Codex  2"]
 conf = dict(q.DEFAULTS)
 random.seed(1)
@@ -41,36 +41,51 @@ for used, left, age, name in cases:
     reset = None if left is None else NOW + left
     conf["SIDEBAR_CLAUDE"] = name
     q.read_row = lambda path, n, a=age, u=used, r=reset: ([NOW - a, u, r, u, r, u, r] + [None] * 10)[:n] if "claude-usage-api" in path else None
-    for block in q.quota_blocks(conf, NOW):
+    for block in q.quota_blocks(conf, q.accounts(conf, NOW), NOW):
         for line in block:
             check(f"已用 {used} 剩 {left} 旧 {age} 名字 {name}", line)
 
 # 对话名字也取极端值
-att = q.Attention(None)
-att.since = 0
+Q = q.Attention
 for name, index in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["3", "12", "123", "Mb", "M"]):
-    for status, why, old in (("waiting", "input needed", 0), ("waiting", "permission prompt", 99999), ("idle", "", 10**7), ("idle", "", 700)):
-        att.windows = lambda i=index, n=name: ({"@1": q.Window(i, n, "s", 1)}, {}, set())
-        att.sessions = lambda s=status, w=why, o=old: iter([("s", "@1", "%1", s, w, NOW - o, True, "", "")])
-        for line in q.Attention.lines(*att.scan(NOW), NOW):
-            check(f"对话 {index}{name} {status}", line)
+    for state, old in (("asking", 0), ("approval", 99999), ("your_turn", 10**7), ("your_turn", 700)):
+        table = {"@1": q.Window(index, name, "s", 1)}
+        work, todo = Q.lines(table, [q.Talk("claude", "s", "@1", "%1", state, NOW - old, False, 0, "", "", "")], NOW)
+        if work or len(todo) != 1:
+            bad.append((f"对话 {index}{name} {state}", str(work), len(todo)))
+        for line in todo:
+            check(f"对话 {index}{name} {state}", line)
 
-for n in (1, 6, 7, 30):   # 很多窗口同时在干活
+for n in (1, 6, 7, 8, 14, 15, 30, 200):   # 很多窗口同时在干活:最多两行,写出来的加上 +几个 = 总数
     for mark in ("", "\u00b9", "\u2079\u207a"):
-        att.windows = lambda: ({f"@{i}": q.Window(str(i) if i < 20 else "Ma", "x", "s", i) for i in range(n)}, {f"%{i}": mark for i in range(n) if mark}, set())
-        att.sessions = lambda: iter([(str(i), f"@{i}", f"%{i}", "busy", "", NOW, True, "", "") for i in range(n)])
-        for line in q.Attention.lines(*att.scan(NOW), NOW):
+        table = {f"@{i}": q.Window(str(i + 1) if i < 20 else "Mab"[:2 + i % 2], "x", "s", i) for i in range(n)}
+        work, _ = Q.lines(table, [q.Talk("claude", str(i), f"@{i}", f"%{i}", "working", NOW, True, 0, mark, "", "") for i in range(n)], NOW)
+        words = clean(" ".join(work)).split()
+        rest = int(words.pop()[1:]) if words[-1].startswith("+") else 0
+        if len(work) > 2 or len(words) + rest != n:
+            bad.append((f"在干活 {n}{mark}", clean(" ".join(work)), len(words) + rest))
+        for line in work:
             check(f"在干活 {n}", line)
+
+# 看没看过:十分钟内按过键的客户端,眼前的窗口才算在看;窗口名里有 | 也不错位
+import types
+att = Q(None)
+att.sock = "x"
+now = int(time.time())
+real = q.subprocess.run
+q.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout="P|@1|$0|1|%1||||||s||a|b\nP|@2|$0|2|%2|\u2726\u00b2|x:1 y:2||||||s|c\n".replace("||||||s||a|b", "|||||||s|a|b")
+                                                         .replace("y:2||||||s", "y:2|||||s") + f"C|@1|{now - 30}\nC|@2|{now - 700}\n")
+table, subs, looking = att.windows()
+q.subprocess.run = real
+if looking != {"@1"} or table["@1"].name != "a|b" or subs != {"%2": "\u00b2"}:
+    bad.append(("看没看过", str((table, subs, looking)), 0))
 
 # 溢出:账号名和套餐从 0 到 40 个字,限额 0 到 6 条,账号 1 到 8 个;名字至少要剩 1 个字,不能整个消失
 for n, left, right in itertools.product((0, 1, 4, 5, 8, 13, 14, 15, 40), ("x", "长"), ("", "Plus", "Standard", "Enterprise", "企业版超长套餐名")):
     for stale, limits in itertools.product((0, 86000), range(7)):
         row = [q.Account("a", (left * n + " " + right).strip(), q.CLAUDE, NOW - stale,
                 [q.Limit("x", "57FAG3"[i], 100, NOW + 6 * 86400, 7 * 86400, True, True) for i in range(limits)])]
-        with_ = q.accounts
-        q.accounts = lambda conf, now: row * 8
-        blocks = q.quota_blocks(q.load_conf(), NOW)
-        q.accounts = with_
+        blocks = q.quota_blocks(q.load_conf(), row * 8, NOW)
         if len(blocks) != 8 or any(len(b) != 1 + 2 * limits for b in blocks) or n and clean(blocks[0][0])[0] not in left + right:
             bad.append((f"账号 {n}{left} {right}", clean(blocks[0][0]), len(blocks[0])))
         for line in blocks[0]:

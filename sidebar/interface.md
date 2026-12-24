@@ -30,6 +30,8 @@ quota-sidebar status        # 输出一份 JSON
 | `reset_passed` | 过了重置时刻还没新数，已用未知（多半已经清零） |
 | `elapsed_percent`、`ahead_percent` | 这一轮时间过了几成；已用减去它，正数 = 用得比时间快 |
 
+`claude_sessions`：`files` 是这个 tmux 里有几份 Claude 会话记录，`parsed` 是读懂了几份。**`parsed` 比 `files` 少，就是有对话没列进 `windows`**（多半是 Claude 升级改了格式），这时别当成「没人在等」。
+
 `windows[]`，每个 AI 对话一条：
 
 | 字段 | 含义 |
@@ -50,7 +52,7 @@ quota-sidebar status        # 输出一份 JSON
 | `approval` | 等批准操作或计划 | 准 |
 | `your_turn` | 说完了，轮到你。可能是做完了，也可能在话里问你，分不出来 | Claude 准；Codex、AGY 靠钩子 |
 | `working` | 在干活 | 同上 |
-| `background` | 说完了，后台命令或子代理还在跑 | 准 |
+| `background` | 说完了，后台命令或子代理还在跑。后台命令挂满 10 分钟就改算 `your_turn` | 准 |
 | `unknown` | 认不出的状态 | |
 
 `host`：`cpu_percent`、`memory_percent`、`io_wait_percent`（有程序在干等硬盘的时间占比，持续 20 以上就是硬盘在拖慢活）、`disk_percent`（空间已用）、`temperature_c`。
@@ -60,7 +62,7 @@ quota-sidebar status        # 输出一份 JSON
 
 **下一步用哪个模型**：先排除 `stale` 的账号；一个模型能不能用，看它受的**每一条**限额，取剩得最少的那条。例如 Fable 同时受 `5h`、`7d`、`7d_fable` 限制。都够用时，优先 `ahead_percent` 最小的；快重置又剩很多的可以先用。
 
-**去哪个窗口值守**：先 `blocked`，再 `needs_you` 且 `seen` 为假，都按 `seconds` 从长到短。`working` 很久没变的可以去看一眼，但久不等于出错。
+**去哪个窗口值守**：先看 `claude_sessions` 两个数一样；再先 `blocked`，再 `needs_you` 且 `seen` 为假，都按 `seconds` 从长到短。`working` 很久没变的可以去看一眼，但久不等于出错。
 
 ```
 quota-sidebar status | jq -r '.windows[] | select(.blocked) | "\(.label):\(.window_name) \(.state) \(.seconds)秒"'

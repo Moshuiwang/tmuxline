@@ -9,6 +9,7 @@ set -u
 STATE=${TMUXLINE_STATE_DIR:-$HOME/.local/state/tmuxline}
 CLAUDE=${TMUXLINE_CLAUDE_CMD:-claude}
 SNAP="$STATE/snapshot.tsv"
+ALLOW=" ${TMUXLINE_RESTORE_PROGS:-btop htop top-procs} "   # 同 tmuxline-snapshot
 T=(tmux); [ -n "${TMUXLINE_SOCKET:-}" ] && T=(tmux -L "$TMUXLINE_SOCKET")
 log() { echo "tmuxline-restore: $*"; }
 [ -s "$SNAP" ] || { log "没有记录 $SNAP,跳过"; exit 0; }
@@ -38,6 +39,10 @@ while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd want; do
   fi
   [ -d "$cwd" ] || cwd=$HOME
   key="$s:$wi"
+  if [ "${cmd:-}" = quota-sidebar ]; then hasbar[$key]=$wl; continue; fi   # 侧栏最后统一补,见文末
+  # 要敲进命令行的两项再核一遍:会话号只认字母数字和 -,程序只认白名单
+  [[ ${sid:--} =~ ^[A-Za-z0-9-]+$ ]] || sid=-
+  [[ $ALLOW == *" ${cmd%% *} "* && ${cmd:-} =~ ^[A-Za-z0-9\ ._=/:-]+$ ]] || cmd=-
   if [ -z "${winid[$key]:-}" ]; then
     if [ -z "${made[$s]:-}" ]; then
       out=$("${first_tmux[@]}" new-session -d -P -F '#{window_id} #{pane_id}' -s "$s" -n "$wn" -c "$cwd" -x 200 -y 50 9>&-) || { log "建会话 $s 失败"; skip[$s]=1; continue; }
@@ -47,8 +52,6 @@ while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd want; do
     fi
     winid[$key]=${out% *}; pane=${out#* }; lastpane[$key]=$pane
     case ${want:-} in on|off) "${T[@]}" set-option -w -t "${winid[$key]}" @quota_sidebar "$want" ;; esac
-  elif [ "${cmd:-}" = quota-sidebar ]; then
-    hasbar[$key]=$wl; continue   # 侧栏最后统一补,见文末
   else
     # 从上一个新建的分屏往后切:新分屏排在它后面,编号顺序与记录一致;
     # 从窗口(当前分屏)切会插在第 1 个后面,顺序倒过来,select-layout 后程序跑到别的格子里(2026-12-14 cote 上下两个 btop 对调)

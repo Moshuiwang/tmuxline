@@ -64,8 +64,8 @@ SEP = c("#45475a", "─" * W)
 # 名字 套餐 颜色 5h% 5h重置 7d% 7d重置 7d已过% 预计% 今日(输入+写缓存 输出 读缓存)
 ACCOUNTS = [
     ("Claude", "20x", CLAUDE, 31, "19:00", 85, "周日", 67, 163, ("70.4M", "10.5M", "1.32B")),
-    ("Moshui", "Plus", CODEX, 25, "20:26", 15, "周四", 10, 248, None),
-    ("WZP", "Team", CODEX, 0, "23:54", 31, "周日", 65, 48, ("0", "0", "0")),
+    ("Alice", "Plus", CODEX, 25, "20:26", 15, "周四", 10, 248, None),
+    ("Bob", "Team", CODEX, 0, "23:54", 31, "周日", 65, 48, ("0", "0", "0")),
     ("AGY", "Gm", AGY, 41, "22:36", 30, "周一", 42, 188, None),
 ]
 
@@ -137,12 +137,12 @@ def option_d():
         quota(85, "周日", CLAUDE, old=True),
         ends(c(MUTED, "预计"), c(DIM, "163%")),
         "",
-        ends(c(CODEX, "Moshui"), c(MUTED, "Plus")),    # 重置时刻缺失
+        ends(c(CODEX, "Alice"), c(MUTED, "Plus")),    # 重置时刻缺失
         quota(25, "--", CODEX),
         quota(15, "周四", CODEX),
         ends(c(MUTED, "预计"), c(DIM, "--")),
         "",
-        ends(c(CODEX, "WZP"), c(MUTED, "Team")),       # 已过重置时刻，旧百分比作废
+        ends(c(CODEX, "Bob"), c(MUTED, "Team")),       # 已过重置时刻，旧百分比作废
         quota(None, "已重置", CODEX),
         quota(31, "周日", CODEX),
         ends(c(MUTED, "预计"), c(DIM, "48%")),

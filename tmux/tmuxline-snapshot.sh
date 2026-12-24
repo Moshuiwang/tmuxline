@@ -62,6 +62,7 @@ while IFS=$'\t' read -r s wi wn wl pi ppid bar want cwd; do
   sid=${pane_sid[$ppid]:--}; cmd=-
   if [ "$bar" = 1 ]; then cmd=quota-sidebar; sid=-
   elif [ "$sid" != - ]; then cwd=${pane_cwd[$ppid]}; else cmd=$(prog_cmd "$ppid"); fi
+  [[ $cwd == *[[:cntrl:]]* ]] && cwd=-   # 目录名带制表符会错开后面几列,恢复时被当成命令敲进去
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$wi" "$wn" "$wl" "$pi" "$cwd" "$sid" "$cmd" "$want" >> "$tmp"
 done <<< "$panes"
 [ -s "$tmp" ] || { rm -f "$tmp"; exit 0; }

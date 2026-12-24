@@ -5,8 +5,8 @@
 **现状（2026-12-24）：程序已写好，在独立 tmux 里演示，等产品负责人看过再装到正在用的环境。**
 
 - [产品需求文档](prd.md)、[给 AI 和脚本读的接口](interface.md)
-- 看现在的样子：`python3 sidebar/quota-sidebar-collect.py --once`；当初比较的几种：`python3 sidebar/preview_options.py`
-- [设计稿 v5](design-v5.md)、[预览脚本](preview_v5.py)：`python3 sidebar/preview_v5.py`
+- 看现在的样子：`python3 sidebar/quota-sidebar-collect.py --once`
+- 旧稿，只留作历史，**和现在的样子不符**：[设计稿 v5](design-v5.md)、`preview_v5.py`、`preview_options.py`
 
 ## 已定的事（产品负责人，2026-12-24）
 
@@ -25,7 +25,7 @@ aiusage 汇总所有电脑、所有账号的用量，在 Mac 菜单栏和 iPhone
 | --- | --- | --- |
 | 额度、重置时间 | 状态栏每 5 分钟写好的缓存，见下 | 读文件，几乎为零 |
 | CPU、内存、硬盘、温度 | `/proc/stat`、`/proc/meminfo`、`statvfs`、`/sys/class/hwmon/hwmon0/temp1_input` | 几乎为零 |
-| 延迟 | 北京 `ali-bj` ping 往返约 415 ms；对 `1.1.1.1` 建一次连接约 7 ms，多半只测到就近节点，不代表整条国际线路。监控程序测国际网的做法见 ops 仓库 `projects/fleet-btop/tools/fleet-resource-sample` 的 `internet_ms` | 小 |
+| 延迟 | 北京：ping 自己的机器；对 `1.1.1.1` 建一次连接约 7 ms，多半只测到就近节点，不代表整条国际线路。监控程序测国际网的做法见 ops 仓库 `projects/fleet-btop/tools/fleet-resource-sample` 的 `internet_ms` | 小 |
 | 今日 token | `~/ai-usage-widget-releases/current/src/ai_usage_widget/` 的 `mswusage_claude`、`mswusage_codex`、`mswusage_antigravity` | 见下 |
 
 缓存文件的列（时刻都是 epoch 秒，缺的写 `-`；列的含义以 `claude/tmux-claude-usage.sh` 的读取处为准）：
@@ -42,22 +42,7 @@ aiusage 汇总所有电脑、所有账号的用量，在 Mac 菜单栏和 iPhone
 | Codex | 4.9 秒 | 0.4 秒 | 26 MB |
 | AGY | 0.5 秒 | 很小 | 22 MB |
 
-Claude 慢在读日志文件。tz 是机械盘，读写常是瓶颈，不能随画面刷新重算，要放后台、低优先级、隔久一点，最好只读新增部分。第二个 Codex 账号今天读出 0 是对的，本机确实没用；省开销的算法和延迟测法也已查清。
-
-## 设计稿要改的地方
-
-1. **放不下**：设计按 44 行的窗口做了 42 行，但现在 tz 的窗口是 159×39。
-2. **延迟两行超宽**：北京、国际延迟各 12 格，设计是 11 格，会换行。
-3. **「今日输入」会误导**：Claude 今天直接输入只有约 1.4 万，写缓存约 7000 万，读缓存约 13 亿。要定写缓存算进哪一项。
-4. **颜色两套标准**：设计稿 85% 变红、按「用得比时间快」变黄；状态栏是 50% 黄、80% 红，可在 `tmuxline.conf` 改。要统一。
-5. **空值没设计**：Codex 的 5h 重置可能是 `-`；AGY 有 3p、Ar、Gm 三个周额度，设计稿只留了一格；数据过期怎么显示也没写。
-
-## 产品上要先定的
-
-- 开在哪些窗口：每个窗口都开，还是只开一个；怎么开、怎么关；占掉 11 列会不会挤到 Claude 的画面。
-- 侧栏有了以后，底部状态栏的额度还留不留。
-- 39 行里先放什么、舍什么。
-- 会不会影响断电恢复（`tmux/tmuxline-snapshot.sh` 按分屏存档）和窗口标签上的运行时长（`TMUXLINE_RUN_IGNORE`）。
+Claude 慢在读日志文件。tz 是机械盘，读写常是瓶颈，不能随画面刷新重算，要放后台、低优先级、隔久一点，最好只读新增部分。省开销的算法和延迟测法也已查清。
 
 ## 边界
 
@@ -66,8 +51,6 @@ Claude 慢在读日志文件。tz 是机械盘，读写常是瓶颈，不能随�
 - 不另查额度接口，读现有缓存。不读、不显示令牌和对话内容。
 
 ## 调研结论
-
-**第二个 Codex 账号是 0，没错。** 目录对，本机最后一次使用是 12-22 09:09。它的 7 天额度今天早上仍从 25% 涨到 31%，本机没有对应记录，所以是在别处用的。
 
 **Claude 今日 token 可以算得很省**（第一版不用，留作以后参考）。只读新增部分：
 
@@ -86,11 +69,12 @@ Claude 慢在读日志文件。tz 是机械盘，读写常是瓶颈，不能随�
 | Google | 9–12 ms | 只到附近节点 |
 | GitHub | 137–217 ms | 走得更远 |
 
-- 北京：ping `ali-bj`，平时约 415 ms，这次见过 831 ms。
+- 北京：ping 自己在北京的机器，主机名填在本机 `tmuxline.conf` 的 `SIDEBAR_PING`，不写进仓库。
 - 国际：Google 和 Cloudflare（产品负责人定），每分钟各取一次 `www.google.com/generate_204`、`www.cloudflare.com/cdn-cgi/trace`，不登录。能看出外网通不通、本地出口卡不卡；远处线路变慢不一定看得出。**不访问 Claude。**
 
 **断电恢复和现有窗口**（独立 tmux 实测）：
 
-- 现在的存档不认识侧栏。恢复后右边会留一个 11 格宽的空命令行，要改存档脚本让它认识。
-- 屏幕变窄再变宽，侧栏会从 11 格变成 50 格。加上「尺寸变了就调回」后，变宽、变窄、收起都正常。
-- 不会冒出运行时长。但每个窗口标签会多出「⊞2」，要改成不数侧栏。
+- 存档原来不认识侧栏，恢复后右边会留一个空命令行，已改存档和恢复脚本。
+- 屏幕变窄再变宽，分屏宽度会按比例变，要靠 hook 调回 14 格。
+
+**资源占用**（审查时在独立 tmux 里实测，6 核、12 个窗口全开、60 秒；之后又做了「画面没变就不重画」，没有重测全套）：新增约一个核的 6%，内存约 30 MB。侧栏全关时为 0。

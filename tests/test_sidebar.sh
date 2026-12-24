@@ -23,12 +23,13 @@ cat > "$TMP/conf" <<C
 set -g base-index 1
 setw -g pane-base-index 1
 set -g @quota_sidebar_cmd "bash $ROOT/sidebar/quota-sidebar.sh"
-source-file $ROOT/claude/tmux-status-stage-section.conf
+source-file $TMP/stage.conf
 source-file $TMP/extra.conf
 source-file $ROOT/sidebar/quota-sidebar.conf
 C
 # 状态栏里的额度脚本换成只报参数的假脚本:否则会在测试里真的去查额度接口
 printf '#!/bin/bash\n[ "$1" = poll ] || echo "<$1>"; echo "$1" >> %s/called\n' "$TMP" > "$TMP/fake.sh"
+sed "s#~/.claude/tmux-claude-usage.sh#$TMP/fake.sh#g; s#~/.claude/tmux-claude-age.sh#/dev/null#g" "$ROOT/claude/tmux-status-stage-section.conf" > "$TMP/stage.conf"   # 这份先载入,也要换,否则画到一半会真查
 sed "s#~/.claude/tmux-claude-usage.sh#$TMP/fake.sh#g; s#~/.claude/tmux-claude-age.sh#/dev/null#; s#~/.claude/#$ROOT/claude/#g" "$ROOT/claude/tmux-status-extra.conf" > "$TMP/extra.conf"
 wait_for() { for _ in $(seq 60); do [ "$(eval "$1" 2>/dev/null)" = "$2" ] && break; sleep 0.1; done; chk "$(eval "$1")" "$2" "$3"; }
 visit() { local w; for w in w1 w2 w3; do $T select-window -t A:$w; sleep 0.2; done; $T select-window -t A:w1; }   # 尺寸只在切到那个窗口时才变
@@ -77,15 +78,25 @@ todo() { $T capture-pane -p -t A:w1.2 | sed '1,/^─/d' | sed '1,/^─/d' | tr -
 wait_for todo "" "没有要管的,整块不显示"
 ses w2 waiting "input needed" 130; wait_for todo "? 2:w2 2m|" "在问你"
 ses w2 waiting "permission prompt" 130; wait_for todo "! 2:w2 2m|" "等你批准"
-ses w2 shell "" 130; wait_for todo "● 2|" "后台还在跑,只写编号"
-$T set -p -t A:w2.1 @claude_sub_mark ✦³; ses w2 busy "" 0; wait_for todo "● 2³|" "在干活,带子代理个数"
-ses w2 idle "" 60; wait_for todo "● 2³|" "说完了但子代理还在跑,算在干活"; $T set -pu -t A:w2.1 @claude_sub_mark
+ses w2 shell "" 130; wait_for todo "2|" "后台还在跑,只写编号"
+$T set -p -t A:w2.1 @claude_sub_mark ✦³; ses w2 busy "" 0; wait_for todo "2³|" "在干活,带子代理个数"
+ses w2 idle "" 60; wait_for todo "2³|" "说完了但子代理还在跑,算在干活"; $T set -pu -t A:w2.1 @claude_sub_mark
 sleep 1; ses w2 idle "" 0; sleep 4; wait_for todo "● 2:w2 0m|" "做完了没看"
 $T select-window -t A:w2; sleep 2.5; $T select-window -t A:w1; wait_for todo "" "切过去看过就消失"
 $T new-session -d -s Z -n far -x 159 -y 41 -c "$TMP" "bash --norc"; sed "s/A:w2/x/;s/@[0-9]*[.]%[0-9]*/$($T display -p -t Z:far '#{window_id}.#{pane_id}')/" "$TMP"/sessions/*.json > "$TMP/z"
 sed 's/idle/waiting/' "$TMP/z" > "$TMP/sessions/$($T display -p -t Z:far '#{pane_pid}').json"; wait_for "todo | grep -c 'Ma:far'" 1 "别的会话编成 Ma"
 $U send-keys -t o C-b M-a; wait_for "$T display -p -c $($T list-clients -F '#{client_tty}') '#{client_session}'" Z "Ctrl-a Alt-a 跳过去"
 $T switch-client -c "$($T list-clients -F '#{client_tty}')" -t A; $T kill-session -t Z; rm -f "$TMP"/sessions/*
+# Claude 改了格式:只丢对话这块,接口说得清是没读懂
+good=$(ls "$TMP"/sessions/*.json 2>/dev/null | head -n1)
+json() { QUOTA_SIDEBAR_TMUX=$($T display -p '#{socket_path},#{pid}') python3 "$ROOT/sidebar/quota-sidebar-collect.py" --json "$1" 2>&1; }
+mkdir -p "$TMP/old"; echo '{"since":0,"seen":{}}' > "$TMP/old/seen.json"
+for age in 500 660; do ses w2 shell "" $age; json "$TMP/old" | jq -r '.windows[0]|"\(.state) \(.needs_you)"'; done > "$TMP/z"
+chk "$(tr '\n' ' ' < "$TMP/z")" "background false your_turn true " "后台命令挂满 10 分钟才算轮到你"
+for change in '.waitingFor={"type":"permission"}|.status="waiting"' '.statusUpdatedAt=1e999' '.status=["idle"]' 'del(.tmux)' '.sessionId="a\u001bb"' 'del(.status)'; do
+  ses w2 waiting "input needed" 60; f=$(ls "$TMP"/sessions/*.json | head -n1); jq -c "$change" "$f" > "$TMP/z" && mv "$TMP/z" "$f"
+  chk "$(json "$TMP/run" | jq -r '[(.accounts|length),(.windows|length),.claude_sessions.files,.claude_sessions.parsed]|map(tostring)|join(" ")')" "4 0 1 0" "格式变了($change):额度照常,读懂 0 份"
+done; rm -f "$TMP"/sessions/*
 echo '{bad' > "$TMP/sessions/1.json"; ses w2 waiting "input needed" 0; wait_for todo "? 2:w2 0m|" "坏文件不影响"
 side() { $T capture-pane -p -t A:w1.2; }
 # 给 AI 读的接口
@@ -102,6 +113,21 @@ $U resize-window -t o -x 159 -y 41; rm -f "$TMP"/sessions/*; wait_for todo "" "�
 key B; wait_for panes "w1:144 w1:14 w2:144 w2:14 " "B 全部打开"
 chk "$(pgrep -fc "quota-sidebar-collect.py $TMP/run")" 1 "后台只有一份"
 $T new-window -d -t A: -n w3 -c "$TMP" "bash --norc"; wait_for panes "w1:144 w1:14 w2:144 w2:14 w3:144 w3:14 " "新窗口自动带上"
+# 从别的窗口用命令关:善后要落在被关的那个窗口
+$T kill-pane -t A:w2.2; wait_for panes "w1:144 w1:14 w2:159 w3:144 w3:14 " "从别处关掉 w2 的侧栏"
+wait_for "$T show -wqv -t A:w2 @quota_sidebar; $T show -wqv -t A:w2 @quota_sidebar_open" off "记成单独关掉,不留开着的标记"
+$T run-shell '#{@quota_sidebar_cmd} sync'; chk "$(panes)" "w1:144 w1:14 w2:159 w3:144 w3:14 " "手动关掉的不自己冒出来"
+$T run-shell "#{@quota_sidebar_cmd} toggle $($T display -p -t A:w2 '#{window_id}')"; wait_for panes "w1:144 w1:14 w2:144 w2:14 w3:144 w3:14 " "再开回来"
+$T new-window -d -t A: -n w4 -c "$TMP" "bash --norc"; wait_for "$T list-panes -t A:w4 | wc -l" 2 "w4 带侧栏"
+$T kill-pane -t A:w4.1; wait_for "$T list-windows -t A | grep -c w4" 0 "从别处关掉主分屏:侧栏和窗口一起关"
+# 恢复期间不插手
+: > "$TMP/state/pause"; $T new-window -d -t A: -n w5 -c "$TMP" "bash --norc"; sleep 0.6; chk "$($T list-panes -t A:w5 | wc -l)" 1 "恢复期间先不开"
+rm -f "$TMP/state/pause"; $T kill-window -t A:w5
+# 放大时开,缩回来要出现
+$T select-window -t A:w3; key b; wait_for panes "w1:144 w1:14 w2:144 w2:14 w3:159 " "先关掉 w3"
+$T split-window -d -h -t A:w3 -c "$TMP" "bash --norc"; $T resize-pane -Z -t A:w3.1; key b; sleep 0.5; $T resize-pane -Z -t A:w3.1
+wait_for "$T list-panes -t A:w3 | wc -l" 3 "放大时开的,缩回来就出现"; $T kill-pane -t A:w3.2; $T select-window -t A:w1
+wait_for panes "w1:144 w1:14 w2:144 w2:14 w3:144 w3:14 " "还原"
 $T resize-pane -t A:w2.2 -x 30; wait_for panes "w1:144 w1:14 w2:144 w2:14 w3:144 w3:14 " "拖宽了自动调回"
 key b; wait_for panes "w1:159 w2:144 w2:14 w3:144 w3:14 " "单独关掉一个"
 $U resize-window -t o -x 60 -y 30; visit; wait_for panes "w1:60 w2:60 w3:60 " "窄屏收起"

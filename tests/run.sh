@@ -1,6 +1,7 @@
 #!/bin/bash
 # 跑全部测试:bash 燃速函数 / 渲染器 / codex & agy 侧 python。任一失败退出非 0。
 cd "$(dirname "$0")" || exit 1
+export PYTHONDONTWRITEBYTECODE=1
 rc=0
 bash test_rate.sh || rc=1
 bash test_render.sh || rc=1

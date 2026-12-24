@@ -36,4 +36,4 @@ SIDEBAR_CODEX=Codex
 SIDEBAR_CODEX2=Codex 2
 SIDEBAR_AGY=AGY
 # 「北京」那行 ping 哪台机器,留空就不显示这行
-SIDEBAR_PING=ali-bj
+SIDEBAR_PING=
