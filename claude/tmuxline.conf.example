@@ -37,3 +37,5 @@ SIDEBAR_CODEX2=Codex 2
 SIDEBAR_AGY=AGY
 # 「北京」那行 ping 哪台机器,留空就不显示这行
 SIDEBAR_PING=
+# 再 ping 一台机器,显示主机名的前 4 个字,留空就不显示这行
+SIDEBAR_PING2=

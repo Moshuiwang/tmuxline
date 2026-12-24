@@ -56,7 +56,7 @@ quota-sidebar status        # 输出一份 JSON
 | `unknown` | 认不出的状态 | |
 
 `host`：`cpu_percent`、`memory_percent`、`io_wait_percent`（有程序在干等硬盘的时间占比，持续 20 以上就是硬盘在拖慢活）、`disk_percent`（空间已用）、`temperature_c`。
-`network[]`：`name`（BJ、GGL、CF）、`ok`、`ms`、`success_percent`（最近 10 次）、`via`（BJ 的 Tailscale：`tailscale_direct`、`tailscale_relay`，不走为 `null`）。
+`network[]`：`name`（BJ、`SIDEBAR_PING2` 主机名前 4 个字、CF）、`ok`、`ms`、`success_percent`（最近 10 次）、`via`（ping 的机器走 Tailscale 时：`tailscale_direct`、`tailscale_relay`，不走为 `null`）。
 
 ## 怎么用来做决定
 
