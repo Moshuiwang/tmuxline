@@ -271,7 +271,8 @@ def quota_blocks(conf, now):
 class Machine:
     def __init__(self):
         self.cpu_prev = self.cpu_now()
-        self.now = 0, 0, 0, None   # 处理器%、内存%、硬盘%、温度
+        self.io_prev = self.io_now()
+        self.now = 0, 0, None, 0, None   # 处理器%、内存%、等硬盘%、硬盘空间%、温度
         self.net = {}       # 名字 → 毫秒;False 不通;没有这个名字 = 还没测完
         self.link = None    # 北京那条线:True 走 Tailscale 直连,False 走 Tailscale 绕中转,None 不走 Tailscale
         self.history = {}   # 名字 → 最近 10 次各成功了几成
@@ -291,6 +292,21 @@ class Machine:
             return 0
         self.cpu_prev = total, idle
         return max(0, min(100, round((dt - di) * 100 / dt)))
+
+    @staticmethod
+    def io_now():
+        """有程序在干等硬盘的累计微秒数(内核 4.20 起有);没有就 None。"""
+        try:
+            with open("/proc/pressure/io") as f:
+                return time.monotonic(), int(re.search(r"^some .*total=(\d+)", f.read(), re.M).group(1))
+        except (OSError, AttributeError, ValueError):
+            return None
+
+    def io_wait(self):
+        prev, self.io_prev = self.io_prev, self.io_now()
+        if not prev or not self.io_prev or self.io_prev[0] <= prev[0]:
+            return None
+        return max(0, min(100, round((self.io_prev[1] - prev[1]) / (self.io_prev[0] - prev[0]) / 10000)))
 
     @staticmethod
     def memory():
@@ -400,15 +416,16 @@ class Machine:
         return ends(c((RED, RED, YELLOW, GREEN)[bars], SIGNAL[bars]) + " " + c(MUTED, name) + mark, right)
 
     def read(self):
-        self.now = self.cpu(), self.memory(), self.disk(), self.temperature()
+        self.now = self.cpu(), self.memory(), self.io_wait(), self.disk(), self.temperature()
 
     def lines(self, conf):
-        cpu, mem, disk, temp = self.now
+        cpu, mem, io, disk, temp = self.now
         t = "  --" if temp is None else percent(temp).replace("%", "°")
         out = [
             ends(c("#89b4fa", "\U000f061a") + c(level(cpu, 80, 90, TEXT), percent(cpu)),
                  c("#cba6f7", "\U000f035b") + c(level(mem, 80, 90, TEXT), percent(mem))),
-            ends(c("#f9e2af", "\U000f02ca") + c(level(disk, 80, 90, TEXT), percent(disk)),
+            # 硬盘:数字是等硬盘的时间,空间快满只让图标变色
+            ends(c(level(disk, 80, 90, MUTED), "\U000f02ca") + c(level(io or 0, 20, 50, TEXT), "  --" if io is None else percent(io)),
                  c("#fab387", "\U000f050f") + c(level(temp or 0, 75, 85, TEXT), t)),
         ]
         if conf["SIDEBAR_PING"]:
@@ -601,7 +618,7 @@ def report(conf, machine, table, talks, now):
         people.append({"id": a.id, "name": name, "plan": plan, "updated_at": a.ts,
                        "age_seconds": None if a.ts is None else int(now - a.ts),
                        "stale": a.ts is None or now - a.ts > conf["STALE_DIM"], "limits": rows})
-    cpu, mem, disk, temp = machine.now
+    cpu, mem, io, disk, temp = machine.now
     net = []
     for name, past in machine.history.items():
         ms = machine.net.get(name)
@@ -617,7 +634,7 @@ def report(conf, machine, table, talks, now):
                         "label": w.label, "tmux_session": w.session, "window_index": w.index, "window_name": w.name,
                         "window_id": x.window, "pane_id": x.pane, "session_id": x.id, "title": x.title, "cwd": x.cwd})
     return {"schema": 1, "generated_at": now, "accounts": people, "windows": windows,
-            "host": {"cpu_percent": cpu, "memory_percent": mem, "disk_percent": disk, "temperature_c": temp}, "network": net}
+            "host": {"cpu_percent": cpu, "memory_percent": mem, "io_wait_percent": io, "disk_percent": disk, "temperature_c": temp}, "network": net}
 
 
 # ---------- 画面 ----------

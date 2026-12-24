@@ -53,7 +53,7 @@ quota-sidebar status        # 输出一份 JSON
 | `background` | 说完了，后台命令或子代理还在跑 | 准 |
 | `unknown` | 认不出的状态 | |
 
-`host`：`cpu_percent`、`memory_percent`、`disk_percent`、`temperature_c`。
+`host`：`cpu_percent`、`memory_percent`、`io_wait_percent`（有程序在干等硬盘的时间占比，持续 20 以上就是硬盘在拖慢活）、`disk_percent`（空间已用）、`temperature_c`。
 `network[]`：`name`（BJ、GGL、CF）、`ok`、`ms`、`success_percent`（最近 10 次）、`via`（BJ 的 Tailscale：`tailscale_direct`、`tailscale_relay`，不走为 `null`）。
 
 ## 怎么用来做决定

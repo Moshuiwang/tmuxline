@@ -79,8 +79,9 @@ for n, left, right in itertools.product((0, 1, 4, 5, 8, 13, 14, 15, 40), ("x", "
 m = q.Machine()
 for v in (0, 9, 99, 100):
     for t in (None, -5, 0, 99, 100, 127):
-        m.cpu = m.memory = m.disk = lambda v=v: v
+        m.cpu = m.memory = m.disk = m.io_wait = lambda v=v: v
         m.temperature = lambda t=t: t
+        m.read()
         for line in m.lines(conf):
             check(f"机器 {v}% {t}°", line)
 for ms in (False, 1, 999, 1000, 9999, 10000, 99999, 10**7):
