@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """额度侧栏的后台:全机只跑一份,每 5 秒把整幅画面写成文件,各窗口的侧栏照着显示。
 
-- 额度只读状态栏已有的缓存,不查接口;预计的算法与 claude/tmux-claude-usage.sh 的 week_pred 相同(测试会逐项对照)。
+- 额度只读状态栏已有的缓存,不查接口。
 - 延迟每分钟测一次:ping 北京,对 Google 的测网地址一问一答。
 - 所有侧栏都关掉后自己退出(侧栏运行时对 readers 文件持共享锁,拿得到独占锁就说明没人看了)。
 用法:quota-sidebar-collect.py <运行目录>    常驻
@@ -27,7 +27,7 @@ CONF = f"{CLAUDE_DIR}/tmuxline.conf"
 
 W = 11
 TICK, NET_EVERY = 5, 60
-WEEK, EARLY, DAY = 604800, 86400, 86400
+WEEK, DAY = 604800, 86400
 RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#45475a"
 DOT = "#585b70"
@@ -117,34 +117,15 @@ def read_row(path, columns):
     return row + [None] * (columns - len(row))
 
 
-def week_pred(used, reset, rate, last, now):
-    """到重置时会用到多少;算不出返回 None。与 tmux-claude-usage.sh 的 week_pred 相同。"""
-    rem = reset - now
-    elapsed = WEEK - rem
-    if elapsed <= 0:
-        return None
-    guesses = []
-    if elapsed >= EARLY:
-        guesses.append((used * WEEK + elapsed // 2) // elapsed)
-    elif last is not None:
-        guesses.append(used + (last * rem + WEEK // 2) // WEEK)
-    if rate is not None:
-        guesses.append(used + (rate * rem + WEEK // 2) // WEEK)
-    return min(max(guesses), 999) if guesses else None
-
-
 def accounts(conf, now):
-    """返回 [(名字, 颜色, 时刻, 5h%, 5h重置, 周%, 周重置, 预计)];时刻为 None 表示没数据。"""
+    """返回 [(名字, 颜色, 时刻, 5h%, 5h重置, 周%, 周重置)];时刻为 None 表示没数据。"""
     out = []
 
-    def add(name, color, row, h5, week, rate=None, last=None):
+    def add(name, color, row, h5, week):
         if row is None or now - row[0] > DAY:
-            out.append((name, color, None, None, None, None, None, None))
+            out.append((name, color, None, None, None, None, None))
             return
-        pred = None
-        if week[0] is not None and week[1] is not None and week[1] > now:
-            pred = week_pred(week[0], week[1], rate, last, now)
-        out.append((name, color, row[0], *h5, *week, pred))
+        out.append((name, color, row[0], *h5, *week))
 
     api = read_row(f"{CLAUDE_DIR}/tmux-claude-usage-api.dat", 11)
     old = read_row(f"{CLAUDE_DIR}/tmux-claude-usage.dat", 5)
@@ -152,7 +133,7 @@ def accounts(conf, now):
     if old and (api is None or (now - api[0] > 900 and old[0] > api[0])):   # 接口数据过期时用 Claude 自己写的那份,取较新的
         row = old + [None] * 6
     r = row or [0] + [None] * 10
-    add(conf["SIDEBAR_CLAUDE"], CLAUDE, row, r[1:3], r[3:5], r[7], r[8])
+    add(conf["SIDEBAR_CLAUDE"], CLAUDE, row, r[1:3], r[3:5])
 
     for name, folder, home in ((conf["SIDEBAR_CODEX"], CODEX_DIR, ".codex"),
                                (conf["SIDEBAR_CODEX2"], CODEX_DIR + "-2", ".codex-2")):
@@ -163,7 +144,7 @@ def accounts(conf, now):
         h5 = r[1:3]
         if h5[0] is not None and h5 == r[3:5]:   # 老数据把 7 天误写成 5 小时,与状态栏同样处理
             h5 = [None, None]
-        add(name, CODEX, row, h5, r[3:5], r[5], r[6])
+        add(name, CODEX, row, h5, r[3:5])
 
     row = read_row(f"{AGY_DIR}/tmux-agy-usage.dat", 15)
     if row or os.path.exists(AGY_DIR):
@@ -173,7 +154,7 @@ def accounts(conf, now):
         name = conf["SIDEBAR_AGY"]
         if r[3 + 2 * best] is not None:
             name += " " + ("3p", "Ar", "Gm")[best]
-        add(name, AGY, row, r[1:3], r[3 + 2 * best:5 + 2 * best], r[9 + 2 * best], r[10 + 2 * best])
+        add(name, AGY, row, r[1:3], r[3 + 2 * best:5 + 2 * best])
     return out
 
 
@@ -192,13 +173,13 @@ def days_left(reset, now):
 
 
 def track(used, reset, now, color, stale):
-    """7 格,一格一天:粗点 = 已用,细点 = 没用,短竖线 = 今天;竖线右边有几格就还剩几天。"""
-    tick = None if reset is None else 6 - min(6, days_left(reset, now))
+    """7 天进度,铺满一行:粗点 = 已用,细点 = 没用,短竖线 = 时间走到哪;粗点越过竖线就是用得比时间快。"""
+    tick = None if reset is None else max(0, min(W - 1, round((WEEK - reset + now) * (W - 1) / WEEK)))
     return "".join(
         c(MUTED if stale else TEXT, "\u2223") if i == tick
-        else c(DIM if stale else color, "\u2022") if (i + 0.5) * 100 / 7 <= used
+        else c(DIM if stale else color, "\u2022") if (i + 0.5) * 100 / W <= used
         else c(DOT, "\u00b7")
-        for i in range(7))
+        for i in range(W))
 
 
 def used_text(used, color, stale, conf):
@@ -206,29 +187,16 @@ def used_text(used, color, stale, conf):
     return c(DIM if stale else color, pie(used)) + c(shown, f"{min(used, 999):3d}%")
 
 
-def h5_line(used, reset, now, color, stale, conf):
+def quota_line(used, reset, now, color, stale, conf, week):
     if used is None or (reset is not None and reset <= now):
         return ends(c(DIM, "\U000f0130  --"), c(DIM, "--" if used is None else "已重置"))
     return ends(used_text(used, color, stale, conf),
-                c(DIM if stale else MUTED, left_text(reset, now, False) if reset is not None else "--"))
-
-
-def week_lines(used, reset, pred, now, color, stale, conf):
-    if used is None or (reset is not None and reset <= now):
-        return [ends(c(DIM, "\U000f0130  --"), c(DIM, "--" if used is None else "已重置")),
-                ends(c(DOT, "\u00b7" * 7), c(DIM, "--"))]
-    if pred is None:
-        guess = c(DIM, "  --")
-    else:
-        guess = c(DIM, "\u2192") + c(DIM if stale else level(pred, 100, 120, MUTED), f"{pred:3d}%")
-    return [ends(used_text(used, color, stale, conf), guess),
-            ends(track(used, reset, now, color, stale),
-                 c(DIM if stale else MUTED, left_text(reset, now, True) if reset is not None else "--"))]
+                c(DIM if stale else MUTED, left_text(reset, now, week) if reset is not None else "--"))
 
 
 def quota_blocks(conf, now):
     blocks = []
-    for name, color, ts, p5, r5, p7, r7, pred in accounts(conf, now):
+    for name, color, ts, p5, r5, p7, r7 in accounts(conf, now):
         left, _, right = name.partition(" ")
         if ts is None:
             blocks.append([ends(c(DIM, cut(left, 5)), c(RED, "没数据")), "", "", ""])
@@ -237,8 +205,11 @@ def quota_blocks(conf, now):
         stale = gap > conf["STALE_DIM"]
         note = c(YELLOW, ago(gap)) if stale else c(MUTED, cut(right, W - 2))
         title = ends(c(DIM if stale else color, cut(left, W - width(note) - (0 if stale else 1))), note)
-        blocks.append([title, h5_line(p5, r5, now, color, stale, conf),
-                       *week_lines(p7, r7, pred, now, color, stale, conf)])
+        valid = p7 is not None and (r7 is None or r7 > now)
+        blocks.append([title,
+                       quota_line(p5, r5, now, color, stale, conf, False),
+                       quota_line(p7, r7, now, color, stale, conf, True),
+                       track(p7, r7, now, color, stale) if valid else c(DOT, "\u00b7" * W)])
     return blocks
 
 

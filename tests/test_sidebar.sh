@@ -6,7 +6,7 @@ export QUOTA_SIDEBAR_STATE=$TMP/state QUOTA_SIDEBAR_RUN=$TMP/run TMUX_CLAUDE_DIR
 export TMUXLINE_SOCKET=$I TMUXLINE_STATE_DIR=$TMP/snap TMUXLINE_CLAUDE_SESSIONS=$TMP/none TMUXLINE_CLAUDE_CMD="echo R"
 unset TMUX TMUX_PANE
 mkdir -p "$TMP"/{state,run,c,x,x-2,a}
-printf 'TIMEZONE=Asia/Shanghai\nWEEK_PRED_SHOW=0\nSIDEBAR_PING=\n' > "$TMP/c/tmuxline.conf"
+printf 'TIMEZONE=Asia/Shanghai\nSIDEBAR_PING=\n' > "$TMP/c/tmuxline.conf"
 T="tmux -L $I"; U="tmux -L $O -f /dev/null"
 trap '$T kill-server 2>/dev/null; $U kill-server 2>/dev/null; sleep 0.2; rm -rf "$TMP" "${TMUX_TMPDIR:-/tmp}/tmux-$UID/$I" "${TMUX_TMPDIR:-/tmp}/tmux-$UID/$O"' EXIT
 fail=0
@@ -37,8 +37,8 @@ sleep 0.5
 chk "$(panes)" "w1:159 w2:159 " "默认不开"
 key() { $U send-keys -t o C-b "$1"; }
 key b; wait_for panes "w1:147 w1:11 w2:159 " "b 只开当前窗口"
-wait_for "$T capture-pane -p -t A:w1.2 | grep -c →" 4 "侧栏里有画面"
-chk "$($T capture-pane -p -t A:w1.2 | tail -n1 | grep -c 3天)" 1 "贴着底边放"
+wait_for "$T capture-pane -p -t A:w1.2 | grep -c ∣" 4 "侧栏里有画面"
+chk "$($T capture-pane -p -t A:w1.2 | tail -n1 | grep -c ∣)" 1 "贴着底边放"
 chk "$($T display -p -t A:w1 '#{pane_index}')" 1 "光标留在原处"
 chk "$($T display -p -t A:w1 '#{E:@tab}')" "1:w1" "标签不多出分屏数"
 key B; wait_for panes "w1:147 w1:11 w2:147 w2:11 " "B 全部打开"
