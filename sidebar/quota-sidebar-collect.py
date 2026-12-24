@@ -32,7 +32,7 @@ TICK, NET_EVERY = 5, 60
 HOUR, DAY = 3600, 86400
 RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#45475a"
-DOT, NOW = "#585b70", "#ffffff"
+DOT = "#585b70"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#a6e3a1"
 
@@ -177,18 +177,16 @@ def days_left(reset, now):
     return (reset - now + DAY // 2) // DAY if reset - now >= DAY else 0
 
 
-def track(used, reset, now, color, stale, unit, units):
-    """标尺,每天(每小时)两段:实心 = 已用,空心 = 没用,白色那段 = 现在;白色右边每两段就是还剩一天(一小时)。"""
-    n = units * 2
+def track(used, reset, now, color, stale, span):
+    """标尺,铺满一行:粗点 = 已用,细点 = 没用,短竖线 = 现在。7 天那条一天两个点,竖线右边有几个就还剩几个半天。"""
     if used is None or (reset is not None and reset <= now):
-        return c(LINE, "\u25b1" * n)
-    here = None if reset is None else max(0, min(n - 1, (units * unit - reset + now) * 2 // unit))
-    out = ""
-    for i in range(n):
-        full = (i + 0.5) * 100 / n <= used
-        shade = (MUTED if stale else NOW) if i == here else (DIM if stale else color) if full else DOT
-        out += c(shade, "\u25b0" if full else "\u25b1")
-    return out
+        return c(DOT, "\u00b7" * W)
+    here = None if reset is None else max(0, min(W - 1, (span - reset + now) * W // span))
+    return "".join(
+        c(MUTED if stale else TEXT, "\u2223") if i == here
+        else c(DIM if stale else color, "\u2022") if (i + 0.5) * 100 / W <= used
+        else c(DOT, "\u00b7")
+        for i in range(W))
 
 
 def used_text(used, color, stale, conf):
@@ -217,8 +215,8 @@ def quota_blocks(conf, now):
         blocks.append([title,
                        quota_line(p5, r5, now, color, stale, conf, False),
                        quota_line(p7, r7, now, color, stale, conf, True),
-                       track(p5, r5, now, color, stale, HOUR, 5),
-                       track(p7, r7, now, color, stale, DAY, 7)])
+                       track(p5, r5, now, color, stale, 5 * HOUR),
+                       track(p7, r7, now, color, stale, 7 * DAY)])
     return blocks
 
 
