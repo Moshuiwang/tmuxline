@@ -69,7 +69,7 @@ fit() {
   if [ "$na" -le "$room" ]; then V+=("${L[@]:at:na}")
   else
     hide=$((na - room + 1))   # 最后一行让给「还有 N 个」
-    V+=("${L[@]:at:room-1}" "$(printf '还有 %-3s个    ' "$hide")")
+    V+=("${L[@]:at:room-1}" "还有 $hide 个$(printf '%*s' $((6 - ${#hide})) '')")
   fi
 }
 

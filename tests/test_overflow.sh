@@ -14,7 +14,7 @@ for spec in "6/3 5/3 5/3 5/3" "1/1" "" "5/3 1/1 13/7" "5/3 5/3 5/3 5/3 5/3 5/3 5
   allq=0; allt=0; for x in $spec; do allq=$((allq + ${x#*/})); allt=$((allt + ${x%/*} - ${x#*/})); done
   for rows in $(seq 1 60); do
     fit; total=$((total + 1)); m=0 q=0 t=0 w=0 a=0 more=0 who=""
-    for x in "${V[@]}"; do case $x in m*) m=$((m + 1)) ;; q*) q=$((q + 1)); [[ $who == *"$x "* ]] || who+="$x " ;; t*) t=$((t + 1)) ;; w*) w=$((w + 1)) ;; a*) a=$((a + 1)) ;; 还有*) more=${x//[^0-9]/} ;; esac; done
+    for x in "${V[@]}"; do case $x in m*) m=$((m + 1)) ;; q*) q=$((q + 1)); [[ $who == *"$x "* ]] || who+="$x " ;; t*) t=$((t + 1)) ;; w*) w=$((w + 1)) ;; a*) a=$((a + 1)) ;; 还有*) more=${x//[^0-9]/}; [ $((${#x} + 3)) = 14 ] && [[ $x == "还有 $more 个"* ]] || bad+=" 还有几个那行不是 14 格:$x" ;; esac; done
     id="$spec|$nw|$na|高$rows"
     [ "${#V[@]}" -le "$rows" ] || bad+=" 超高:$id"
     [ "$m" = $((rows < 5 ? rows : 5)) ] || bad+=" 服务器状态少了:$id"
