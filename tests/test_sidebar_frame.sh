@@ -22,11 +22,11 @@ chk "$(python3 -c '
 import sys,unicodedata
 print({sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l) for l in sys.stdin.read().splitlines()})' <<< "$out")" "{14}" "每行正好 14 格"
 chk "$(grep '∣' <<< "$out" | tr '\n' ' ')" "••••·········∣ •••••••••∣••·· ••••·····∣···· •∣············ ∣············· ••••·····∣···· •••∣••········ ••••·∣········ " "标尺:粗点是已用,竖线是现在,5 小时在上、7 天在下,一样长"
-chk "$(grep -o '[0-9]*%  *[0-9]*天' <<< "$out" | tr -s ' ' | tr '\n' '|')" "85% 2天|15% 6天|31% 2天|30% 4天|" "周额度一行写已用和还剩几天"
+chk "$(grep -oE '[0-9]+% +[今明一二三四五六日] ?[0-9:]+$' <<< "$out" | tr -s ' ' | tr '\n' '|')" "85% 日 02:00|15% 四 01:43|31% 日 06:03|30% 一 20:17|" "周额度写哪天几点重置(与底部状态栏相同,去掉周字)"
 chk "$(grep -oE '[0-9]+h[0-9]+m$|[0-9]+m$' <<< "$out" | tr '\n' ' ')" "6m 1h32m 5h0m 3h42m " "5 小时额度写还剩多久"
-for left in 85000:23h 1800:30m 86400:1天 517000:6天 604000:7天; do
-  echo "$NOW - - 50 $((NOW + ${left%:*})) - - - - - -" > "$TMP/c/tmux-claude-usage-api.dat"
-  chk "$(once | grep -m1 ' 50% ' | grep -oE '[0-9]+(天|h|m)$')" "${left#*:}" "周额度剩 ${left%:*} 秒"
+for at in "1798110000:今 19:00" "1798130000:明 00:33" "1798652582:四 01:43"; do
+  echo "$NOW - - 50 ${at%%:*} - - - - - -" > "$TMP/c/tmux-claude-usage-api.dat"
+  chk "$(once | grep -m1 ' 50% ' | grep -oE '[^ ]+ [0-9:]+$')" "${at#*:}" "重置时刻写法 ${at#*:}"
 done; data
 data; echo "$((NOW - 2820)) 31 1798109000 85 1798308000 50 1798308000 239 97 182 39" > "$TMP/c/tmux-claude-usage-api.dat"
 echo "$((NOW - 90000)) 41 1798122960 0 - - - 30 1798460244 - - - - 273 0" > "$TMP/a/tmux-agy-usage.dat"
@@ -38,6 +38,8 @@ chk "$(grep -c '没数据' <<< "$out")" 1 "超过 24 小时算没数据"
 chk "$(grep -c '25%  *--' <<< "$out")" 1 "缺重置时刻写 --"
 data
 chk "$(TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" poll | wc -c)" 0 "底部额度隐藏时只查不输出"
+# 逼到极限:数字、名字、时刻取各种极端值,任何组合都不报错、每行都正好 14 格
+chk "$(python3 "$ROOT/tests/sidebar_limits.py" "$ROOT/sidebar/quota-sidebar-collect.py" | tail -n1)" "OK" "极端值不超宽、不报错"
 # 信号塔:看最近 10 次通了几成
 net=$(python3 - "$ROOT/sidebar/quota-sidebar-collect.py" <<'P'
 import importlib.util, re, sys

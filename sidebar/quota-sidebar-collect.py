@@ -9,6 +9,7 @@
 测试用环境变量:TMUX_CLAUDE_DIR、TMUX_CODEX_STATE_DIR、TMUX_AGY_STATE_DIR、TMUX_CLAUDE_NOW(与状态栏脚本同名同义)。
 """
 
+import datetime
 import fcntl
 import http.client
 import os
@@ -59,7 +60,7 @@ def load_conf():
                     if re.fullmatch(r"0|[1-9][0-9]{0,5}", value):
                         conf[key] = int(value)
                 elif value or key == "SIDEBAR_PING":
-                    conf[key] = value
+                    conf[key] = "".join(ch for ch in value if ch.isprintable())[:40]
     except (OSError, UnicodeDecodeError):
         pass
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]*", conf["SIDEBAR_PING"]):
@@ -76,7 +77,7 @@ def c(color, text):
 
 def width(text):
     plain = re.sub(r"\033\[[0-9;]*m", "", text)
-    return sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in plain)
+    return sum(0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in plain)
 
 
 def ends(left, right=""):
@@ -87,6 +88,12 @@ def cut(text, room):
     while width(text) > room:
         text = text[:-1]
     return text
+
+
+def percent(value):
+    """图标后面的百分比。到三位数时多留一个空格,免得数字贴着图标、把图标挤小。"""
+    value = max(0, min(999, value))
+    return f"{value:3d}%" if value < 100 else f" {value}%"
 
 
 def level(value, yellow, red, base=GREEN):
@@ -127,6 +134,7 @@ def accounts(conf, now):
     out = []
 
     def add(name, color, row, h5, week):
+        h5, week = ([used, None if reset is not None and reset - now > 8 * DAY else reset] for used, reset in (h5, week))
         if row is None or now - row[0] > DAY:
             out.append((name, color, None, None, None, None, None))
             return
@@ -163,18 +171,20 @@ def accounts(conf, now):
     return out
 
 
-def left_text(reset, now, week):
-    """离重置还有多久。5 小时额度精确到分钟;周额度只写天数(四舍五入),不足 1 天写小时。"""
+def left_text(reset, now):
+    """5 小时额度:离重置还有多久。"""
     minutes = max(1, (reset - now + 30) // 60)
-    if minutes < 60:
-        return f"{minutes}m"
-    if not week:
-        return f"{minutes // 60}h{minutes % 60}m"
-    return f"{minutes // 60}h" if minutes < 1440 else f"{days_left(reset, now)}天"
+    return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60}m"
 
 
-def days_left(reset, now):
-    return (reset - now + DAY // 2) // DAY if reset - now >= DAY else 0
+def week_reset(reset, now, room):
+    """周额度:哪天几点重置,写法同底部状态栏,只是去掉「周」字;放不下就去掉中间的空格。"""
+    reset = (reset + 30) // 60 * 60   # 接口给的时刻会差一两秒,四舍五入到整分
+    at, today = time.localtime(reset), time.localtime(now)
+    days = datetime.date(*at[:3]).toordinal() - datetime.date(*today[:3]).toordinal()
+    day = "今" if days == 0 else "明" if days == 1 else "一二三四五六日"[at.tm_wday]
+    text = day + time.strftime(" %H:%M", at)
+    return text if width(text) <= room else text.replace(" ", "")
 
 
 def track(used, reset, now, color, stale, span):
@@ -191,14 +201,18 @@ def track(used, reset, now, color, stale, span):
 
 def used_text(used, color, stale, conf):
     shown = DIM if stale else level(used, conf["USED_YELLOW"], conf["USED_RED"])
-    return c(DIM if stale else color, pie(used)) + c(shown, f"{min(used, 999):3d}%")
+    return c(DIM if stale else color, pie(used)) + c(shown, percent(used))
 
 
 def quota_line(used, reset, now, color, stale, conf, week):
     if used is None or (reset is not None and reset <= now):
         return ends(c(DIM, "\U000f0130  --"), c(DIM, "--" if used is None else "已重置"))
-    return ends(used_text(used, color, stale, conf),
-                c(DIM if stale else MUTED, left_text(reset, now, week) if reset is not None else "--"))
+    left = used_text(used, color, stale, conf)
+    if reset is None:
+        when = "--"
+    else:
+        when = week_reset(reset, now, W - 1 - width(left)) if week else left_text(reset, now)
+    return ends(left, c(DIM if stale else MUTED, when))
 
 
 def quota_blocks(conf, now):
@@ -206,12 +220,14 @@ def quota_blocks(conf, now):
     for name, color, ts, p5, r5, p7, r7 in accounts(conf, now):
         left, _, right = name.partition(" ")
         if ts is None:
-            blocks.append([ends(c(DIM, cut(left, W - 6)), c(RED, "没数据")), "", "", "", ""])
+            blocks.append([ends(c(DIM, cut(left, W - 7)), c(RED, "没数据")), "", "", "", ""])
             continue
         gap = now - ts
         stale = gap > conf["STALE_DIM"]
-        note = c(YELLOW, ago(gap)) if stale else c(MUTED, cut(right, W - 2))
-        title = ends(c(DIM if stale else color, cut(left, W - width(note) - (0 if stale else 1))), note)
+        # 名字太长先截右边的套餐,名字至少留 7 格;旧数的「多久前」不截
+        note = ago(gap) if stale else cut(right, W - 1 - min(width(left), 7))
+        title = ends(c(DIM if stale else color, cut(left, W - width(note) - (1 if note else 0))),
+                     c(YELLOW if stale else MUTED, note))
         blocks.append([title,
                        quota_line(p5, r5, now, color, stale, conf, False),
                        quota_line(p7, r7, now, color, stale, conf, True),
@@ -348,17 +364,17 @@ class Machine:
         if ms is False:
             right = c(RED, "断")
         else:
-            right = c(level(ms, yellow, red), f"{ms}ms" if ms < 1000 else f"{ms / 1000:.1f}s")
+            right = c(level(ms, yellow, red), f"{ms}ms" if ms < 1000 else f"{min(ms, 99900) / 1000:.1f}s")
         mark = c(GREEN if self.link else YELLOW, "\u1d40") if name == "BJ" and self.link is not None else ""
         return ends(c((RED, RED, YELLOW, GREEN)[bars], SIGNAL[bars]) + " " + c(MUTED, name) + mark, right)
 
     def lines(self, conf):
         cpu, mem, disk, temp = self.cpu(), self.memory(), self.disk(), self.temperature()
-        t = "  --" if temp is None else f"{temp:3d}°"
+        t = "  --" if temp is None else percent(temp).replace("%", "°")
         out = [
-            ends(c("#89b4fa", "\U000f061a") + c(level(cpu, 80, 90, TEXT), f"{cpu:3d}%"),
-                 c("#cba6f7", "\U000f035b") + c(level(mem, 80, 90, TEXT), f"{mem:3d}%")),
-            ends(c("#f9e2af", "\U000f02ca") + c(level(disk, 80, 90, TEXT), f"{disk:3d}%"),
+            ends(c("#89b4fa", "\U000f061a") + c(level(cpu, 80, 90, TEXT), percent(cpu)),
+                 c("#cba6f7", "\U000f035b") + c(level(mem, 80, 90, TEXT), percent(mem))),
+            ends(c("#f9e2af", "\U000f02ca") + c(level(disk, 80, 90, TEXT), percent(disk)),
                  c("#fab387", "\U000f050f") + c(level(temp or 0, 75, 85, TEXT), t)),
         ]
         if conf["SIDEBAR_PING"]:
