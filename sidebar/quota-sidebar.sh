@@ -3,11 +3,11 @@
 #   pane            在侧栏分屏里显示画面(后台没在跑就拉起一份,全机共用)
 #   toggle <窗口>   只开或关这个窗口,并记住
 #   all             全部打开 / 全部关掉;打开后新建窗口自动带上
-#   sync [窗口]     按「该不该有、放不放得下」补上、收起、把宽度调回 14;不带窗口 = 全部
+#   sync [窗口]     按「该不该有、放不放得下」补上、收起、把宽度调回原宽;不带窗口 = 全部
 #   bar             底部状态栏的额度换一档:自动(当前窗口开着侧栏就隐藏)→ 一直显示 → 一直不显示
 #   go <字母> <客户端>  跳到侧栏里编号 M<字母> 的窗口(在别的会话里)
 #   status          给别的程序(AI、脚本)读的状态,JSON,字段见 sidebar/interface.md
-#   width <窗口>    侧栏被拖宽拖窄了就调回 14 格
+#   width <窗口>    侧栏被拖宽拖窄了就调回原宽
 #   line            按各会话当前窗口开没开侧栏,把底部改成一行或两行,并算一行时标签该缩到第几档
 #   init            载入配置时把记住的那一档写回 tmux
 #   gone [窗口]     有分屏没了:只剩侧栏就一起关;侧栏被手动关掉就记住
@@ -15,7 +15,7 @@
 # 测试用环境变量:QUOTA_SIDEBAR_STATE、QUOTA_SIDEBAR_RUN 换目录。
 set -u
 umask 077   # 运行目录和里面的文件只给自己看
-W=14; MIN=120
+W=16; MIN=120   # 左右边框各 1 格 + 里面 14 格(quota-sidebar-collect.py 的 W)
 
 server_tmux() {   # PATH 里的 tmux 可能与服务端版本不符,用服务端自己的(同 tmux-claude-age.sh)
   local sexe; T=tmux
@@ -44,7 +44,7 @@ fi
 STATE=${QUOTA_SIDEBAR_STATE:-$HOME/.local/state/quota-sidebar}
 
 # 把三段拼成 V。放不下时按重要性从下往上舍:先少列对话,再从最后一个账号起去掉标尺,再从最后一个账号起整个去掉,机器和网络留到最后。
-# 用 show_pane 的 L(整个文件)rows nm nw na sizes
+# 用 show_pane 的 L(整个文件,已去掉标题行)rows nm nw na sizes
 fit() {
   local n=${#sizes[@]} i need at=2 room hide used=0 w
   local -a keep
@@ -81,16 +81,17 @@ show_pane() {
   trap 'last=; resized=1' WINCH
   stty -echo 2>/dev/null
   printf '\033[?25l\033[?7l\033[2J'
-  local last="" resized=1 rows=24 started=0 i top body out head sum shown="" at nm nw na spec
+  local last="" resized=1 rows=24 started=0 i body out head sum shown="" at nh nm nw na spec
+  local own="" full=24 B=$'\033[38;2;88;91;112m' N=$'\033[0m' flat="──────────────"
   local -a L V sizes
   while :; do
     head=; [ -r "$RUN/frame" ] && read -r head < "$RUN/frame"
     read -r at sum _ <<< "$head"
-    if [[ $head =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+\ [0-9]+(\ [0-9]+/[0-9]+)*$ ]] && [ $((EPOCHSECONDS - at)) -le 20 ]; then
+    if [[ $head =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+\ [0-9]+\ [0-9]+(\ [0-9]+/[0-9]+)*$ ]] && [ $((EPOCHSECONDS - at)) -le 20 ]; then
       # 内容没变、窗口没变:只看了第一行就继续等
       if [ "$resized" = 0 ] && [ "$sum" = "$shown" ]; then read -r -t 2 -u 7; continue; fi
     else head=; fi
-    [ "$resized" = 1 ] && { resized=0; read -r rows _ < <(stty size 2>/dev/null); [[ ${rows:-} =~ ^[1-9][0-9]*$ ]] || rows=24; }
+    [ "$resized" = 1 ] && { resized=0; read -r rows _ < <(stty size 2>/dev/null); [[ ${rows:-} =~ ^[1-9][0-9]*$ ]] || rows=24; full=$rows; rows=$((full > 3 ? full - 2 : 1)); }
     if [ -z "$head" ]; then
       if [ $((EPOCHSECONDS - started)) -ge 10 ]; then
         started=$EPOCHSECONDS
@@ -99,15 +100,24 @@ show_pane() {
       at=0; shown=; V=("启动中        ")
     else
       mapfile -t L < "$RUN/frame"
-      read -r at shown nm nw na spec <<< "${L[0]}"
+      read -r at shown nh nm nw na spec <<< "${L[0]}"
+      # 开头那几行里只留自己的(会话名),嵌进上边框
+      own=; for ((i = 2; i < 2 + nh; i++)); do [ "${L[i]%% *}" = "${TMUX_PANE:-}" ] && own=${L[i]#* }; done
+      L=("${L[@]:0:2}" "${L[@]:2+nh}")
       read -ra sizes <<< "$spec"; fit
     fi
-    body=${V[*]}
+    body=$own${V[*]}
     if [ "$body" != "$last" ]; then
       last=$body; out=$'\033[?2026h'
-      top=$((rows - ${#V[@]})); [ "$top" -lt 0 ] && top=0   # 贴着底边放,上面留空
-      for ((i = 1; i <= top; i++)); do out+=$'\033['"$i;1H"$'\033[2K'; done
-      for ((i = 0; i < ${#V[@]} && i < rows; i++)); do out+=$'\033['"$((top + i + 1));1H${V[i]}"; done
+      # 边框占满整高,内容从最上面往下排:对话多一个少一个,上面和边框都不跟着动
+      out+=$'\033[1;1H'"$B╭${own:-$flat}$B╮$N"
+      for ((i = 0; i < rows; i++)); do
+        out+=$'\033['"$((i + 2));1H"
+        if [ "$i" -ge ${#V[@]} ]; then out+="$B│              │$N"
+        elif [ "${V[i]}" = "${L[1]:-}" ]; then out+="$B├$flat┤$N"
+        else out+="$B│$N${V[i]}$B│$N"; fi
+      done
+      out+=$'\033['"$((rows + 2));1H$B╰$flat╯$N"
       printf '%s\033[?2026l' "$out"
     fi
     if [ "$at" = 0 ]; then read -r -t 0.5 -u 7; else read -r -t 2 -u 7; fi

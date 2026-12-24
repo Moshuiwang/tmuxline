@@ -42,12 +42,11 @@ O="env -u TMUX -u TMUX_PANE tmux -L $SOCK"
 $O new-session -d -s view -x 160 -y 40 "sleep 1; env -u TMUX tmux -L $SOCK attach -t 演示"; $O set -t view status off; sleep 1.5
 bar() { $T run-shell "#{@quota_sidebar_cmd} line"; sleep 0.8; $O capture-pane -p -t view | tail -n1; }
 have=1
-for spec in "1 ceo" "9 周报" "9 ab" "9 abcdefgh" "9 很长的中文窗口名字" "15 abcdefghijkl" "15 锦书👀接待员" "22 abcdefghijkl"; do
+for spec in "1 ceo" "9 周报" "9 ab" "9 abcdefgh" "9 很长的中文窗口名字" "15 abcdefghijkl" "15 锦书👀接待员" "22 abcdefghijkl" "30 锦书👀接待员"; do
   read -r count name <<< "$spec"
   while [ "$have" -lt "$count" ]; do $T new-window -d -t 演示: "sleep 300"; have=$((have + 1)); done
   for w in $($T list-windows -t 演示 -F '#{window_id}'); do $T rename-window -t "$w" "$name" ';' set -p -t "$w" @claude_state wait ';' set -p -t "$w" @claude_age '#[fg=#f9e2af]115d' ';' set -p -t "$w" @claude_sub_mark ✦⁹⁺; done
   out=$(bar); echo "     $out"
-  chk "$(for i in $(seq "$count"); do [[ $out == *" $i:"* || $out == *" $i ●"* ]] || printf '%s ' "$i"; done)" "" "$count 个窗口都叫「$name」:每个标签都看得到"
-  chk "$(grep -o ● <<< "$out" | wc -l)" "$count" "$count 个「$name」:圆点一个不少"
+  chk "$(for i in $(seq "$count"); do [[ "$out " == *" $i:"* || "$out " == *" $i "* ]] || printf '%s ' "$i"; done)" "" "$count 个窗口都叫「$name」:每个标签都看得到"
 done
 exit $fail

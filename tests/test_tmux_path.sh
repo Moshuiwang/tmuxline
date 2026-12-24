@@ -19,6 +19,7 @@ BADPATH="$TMP/fakebin:/usr/bin:/bin"
 printf 'Cote\n' > "$TMP/name"
 
 # 1 tmux.conf:服务端全局 PATH 里的 tmux 必须是服务端自己(版本一致),会话自动改名才生效
+export QUOTA_SIDEBAR_STATE=$TMP/sidebar QUOTA_SIDEBAR_RUN=$TMP/run   # 不读本机的侧栏开关
 TMUXLINE_SESSION_NAME_FILE="$TMP/name" PATH="$BADPATH" $T -f "$ROOT/tmux.conf" new-session -d -x 200 -y 20 'sleep 60'
 chk "$($T run-shell 'readlink -f "$(command -v tmux)"')" "$REAL" "加载 tmux.conf 后 run-shell / #() 里的 tmux 是服务端同一个可执行文件"
 chk "$($T ls -F '#S')" "Cote" "PATH 里 tmux 版本不符时,会话自动改名仍生效"
