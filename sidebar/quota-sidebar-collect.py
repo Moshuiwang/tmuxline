@@ -602,7 +602,8 @@ class Attention:
 
     @staticmethod
     def lines(table, talks, now):
-        """侧栏上的 (在干活的编号最多两行, 要你管的每个一行),只画 Claude。"""
+        """侧栏上的 (在干活的编号最多两行, 要你管的每个一行、按窗口编号排, 每行的去留次序),只画 Claude。
+        去留次序:放不下时号大的先收起;卡住的最小,然后没看过的、看过的,同类里等得久的小。"""
         stuck, turn, old, work = [], [], [], {}
         for x in talks:
             if x.agent != "claude":
@@ -620,13 +621,14 @@ class Attention:
         for wid in sorted(work, key=order.index):
             words.append(c(TEXT, table[wid].label) + (c(AGY, work[wid]) if work[wid] else ""))
         out = []
-        for at, kind, wid in sorted(stuck) + sorted(turn) + sorted(old):
+        rows = sorted(enumerate(sorted(stuck) + sorted(turn) + sorted(old)), key=lambda x: order.index(x[1][2]))
+        for _, (at, kind, wid) in rows:
             label, name = table[wid][:2]
             age = ago(int(now - at)).rstrip("前")
             mark, color = (kind, RED) if kind in "?!" else ("\u25cf", kind)
             out.append(ends(c(color, mark) + " " + c(MUTED, label + ":") + c(TEXT, cut(name, W - 4 - width(label) - width(age))),
                             c(DIM, age)))
-        return pack(words, 2), out
+        return pack(words, 2), out, [rank for rank, _ in rows]
 
 
 # ---------- 给别的程序读的接口 ----------
@@ -704,10 +706,11 @@ def head_line(name, up):
     return left + c(LINE, "─" * (W - width(left) - width(right))) + right
 
 
-def frame_text(now, heads, machine, blocks, work, todo):
+def frame_text(now, heads, machine, blocks, work, todo, ranks):
     """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、在干活几行、要你管几行、每个账号「全部行数/去掉标尺后行数」;
-    第二行:分隔线;然后五段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
+    第二行:分隔线;然后五段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行;要你管的每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
     heads = [f"{pane} {pad(line)}" for pane, line in sorted(heads.items())]
+    todo = [f"{rank} {pad(line)}" for rank, line in zip(ranks, todo)]
     sizes = [len(heads), len(machine), len(work), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
     sizes = " ".join(str(x) for x in sizes)
     body = "".join(pad(x) + "\n" for x in [c(LINE, "─" * W), *heads, *machine, *sum(blocks, []), *work, *todo])
@@ -737,7 +740,7 @@ def once(folder):
     if folder:
         print(json.dumps(report(conf, machine, people, attention, table, talks, now), ensure_ascii=False))
         return
-    work, todo = Attention.lines(table, talks, now)
+    work, todo, _ = Attention.lines(table, talks, now)
     sep = [c(LINE, "─" * W)]
     quota = sum(([""] + b for b in quota_blocks(conf, people, now)), [])[1:]
     print("\n".join(pad(x) for x in machine.lines(conf) + sep + quota + (sep + work + todo if work or todo else [])))

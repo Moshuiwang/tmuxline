@@ -9,7 +9,7 @@ bad=""; total=0
 for spec in "6/3 5/3 5/3 5/3" "1/1" "" "5/3 1/1 13/7" "5/3 5/3 5/3 5/3 5/3 5/3 5/3 5/3"; do for nw in 0 1 2; do for na in 0 1 2 7 31; do
   sizes=($spec); nm=5; L=(head ---); for i in 1 2 3 4 5; do L+=("m$i"); done
   for a in "${!sizes[@]}"; do for ((i = 1; i <= ${sizes[a]%/*}; i++)); do [ "$i" -le "${sizes[a]#*/}" ] && L+=("q$a") || L+=("t$a"); done; done
-  for ((i = 1; i <= nw; i++)); do L+=("w$i"); done; for ((i = 1; i <= na; i++)); do L+=("a$i"); done
+  for ((i = 1; i <= nw; i++)); do L+=("w$i"); done; for ((i = 1; i <= na; i++)); do L+=("$((na - i)) a$i"); done
   pm=0 pq=0 pt=0 pa=0
   allq=0; allt=0; for x in $spec; do allq=$((allq + ${x#*/})); allt=$((allt + ${x%/*} - ${x#*/})); done
   for rows in $(seq 1 60); do
