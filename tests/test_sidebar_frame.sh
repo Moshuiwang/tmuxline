@@ -37,6 +37,7 @@ chk "$(grep -c -- '--已重置' <<< "$out")" 1 "已过重置时刻,旧数作废"
 chk "$(grep -c '没数据' <<< "$out")" 1 "超过 24 小时算没数据"
 chk "$(grep -c '25%    --' <<< "$out")" 1 "缺重置时刻写 --"
 data
+chk "$(TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-usage.sh" poll | wc -c)" 0 "底部额度隐藏时只查不输出"
 # 信号塔:看最近 10 次通了几成
 net=$(python3 - "$ROOT/sidebar/quota-sidebar-collect.py" <<'P'
 import importlib.util, re, sys

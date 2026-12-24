@@ -20,13 +20,14 @@ echo "$NOW 41 $((NOW + 3000)) 0 - - - 30 $((NOW + 300000)) - - - - 273 0" > "$TM
 cat > "$TMP/conf" <<C
 set -g base-index 1
 setw -g pane-base-index 1
-source-file $ROOT/claude/tmux-status-stage-section.conf
-source-file $ROOT/sidebar/quota-sidebar.conf
-set -g status-right ""
-set -g status-format[1] ""
 set -g @quota_sidebar_cmd "bash $ROOT/sidebar/quota-sidebar.sh"
+source-file $ROOT/claude/tmux-status-stage-section.conf
+source-file $TMP/extra.conf
+source-file $ROOT/sidebar/quota-sidebar.conf
 C
-# 上面两行清掉状态栏里的脚本:否则它们会在测试里真的去查额度接口
+# 状态栏里的额度脚本换成只报参数的假脚本:否则会在测试里真的去查额度接口
+printf '#!/bin/bash\n[ "$1" = poll ] || echo "<$1>"; echo "$1" >> %s/called\n' "$TMP" > "$TMP/fake.sh"
+sed "s#~/.claude/tmux-claude-usage.sh#$TMP/fake.sh#g; s#~/.claude/tmux-claude-age.sh#/dev/null#; s#~/.claude/#$ROOT/claude/#g" "$ROOT/claude/tmux-status-extra.conf" > "$TMP/extra.conf"
 wait_for() { for _ in $(seq 60); do [ "$(eval "$1" 2>/dev/null)" = "$2" ] && break; sleep 0.1; done; chk "$(eval "$1")" "$2" "$3"; }
 visit() { local w; for w in w1 w2 w3; do $T select-window -t A:$w; sleep 0.2; done; $T select-window -t A:w1; }   # 尺寸只在切到那个窗口时才变
 panes() { $T list-panes -a -F '#{window_name}:#{pane_width}' | tr '\n' ' '; }
@@ -41,6 +42,15 @@ wait_for "$T capture-pane -p -t A:w1.2 | grep -c ∣" 4 "侧栏里有画面"
 chk "$($T capture-pane -p -t A:w1.2 | tail -n1 | grep -c ∣)" 1 "贴着底边放"
 chk "$($T display -p -t A:w1 '#{pane_index}')" 1 "光标留在原处"
 chk "$($T display -p -t A:w1 '#{E:@tab}')" "1:w1" "标签不多出分屏数"
+bar() { $U capture-pane -p -t o | tail -n2 | grep -o '<[a-z]*>' | tr '\n' ' '; }
+wait_for bar "" "自动:开着侧栏,底部额度隐藏"
+: > "$TMP/called"; sleep 2.5; chk "$(sort -u "$TMP/called" | tr '\n' ' ')" "poll " "隐藏时额度照样查"
+$T select-window -t A:w2; wait_for bar "<top> <bottom> " "自动:切到没开侧栏的窗口,底部额度出现"; $T select-window -t A:w1
+$T resize-pane -Z -t A:w1.1; wait_for bar "<top> <bottom> " "自动:放大时底部额度出现"; $T resize-pane -Z -t A:w1.1
+key u; wait_for bar "<top> <bottom> " "一直显示:侧栏和底部都有"
+key u; $T select-window -t A:w2; wait_for bar "" "一直不显示:没开侧栏也没有"
+$T set -gu @quota_bar; $T run-shell '#{@quota_sidebar_cmd} init'; chk "$($T show -gv @quota_bar)" off "重载后记得是哪一档"
+key u; chk "$(sleep 0.5; cat "$TMP/state/bar")" auto "再按回到自动"; $T select-window -t A:w1
 key B; wait_for panes "w1:147 w1:11 w2:147 w2:11 " "B 全部打开"
 chk "$(pgrep -fc "quota-sidebar-collect.py $TMP/run")" 1 "后台只有一份"
 $T new-window -d -t A: -n w3 -c "$TMP" "bash --norc"; wait_for panes "w1:147 w1:11 w2:147 w2:11 w3:147 w3:11 " "新窗口自动带上"

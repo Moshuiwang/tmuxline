@@ -46,7 +46,7 @@
 #     空间够就用宽松;放不下才依次退到:宽松但项间一格 → 紧凑 → 紧凑且去掉重置时刻 → 整段不显示。
 #     算不出空间时也用宽松。
 #
-# 参数:`codex` 只输出 Codex 段,`claude` 只输出 Claude 段,`agy` 只输出 AGY 段,
+# 参数:`poll` 只触发查询、不输出;`codex` 只输出 Codex 段,`claude` 只输出 Claude 段,`agy` 只输出 AGY 段,
 #   `top` 输出第 1 行右侧(Codex 两个账号),`bottom` 输出第 2 行右侧(AGY + Claude),不带参数全部输出(Codex → AGY → Claude)。
 #   第二个 Codex 账号(2026-12-22 起):登录目录 ~/.codex-2(命令 codex2),存在 auth.json 才轮询,数据写 ~/.local/state/tmux-codex-quota-2/。
 #     两个账号并排、不加编号:左 = codex,右 = codex2;只有一个账号的机器显示不变。
@@ -185,6 +185,7 @@ for dir in "$CODEX_DIR" "$CODEX2_DIR"; do
 done
 TMUX_AGY_STATE_DIR="$AGY_DIR" poll_quota "$AGY_DIR/tmux-agy-usage" "$AGY_REFRESH"
 [ "$ONLY" = --idle ] && exit "$failed"
+[ "$ONLY" = poll ] && exit 0   # 底部额度隐藏时用:照常查额度(侧栏靠这些数据),不输出
 
 # --- 读 Claude 数据 ---
 if [ -r "$API" ] && read -r ts h5p h5r d7p d7r fbp fbr d7k d7l fbk fbl < "$API" && isnum "$ts" && [ $((now - ts)) -le "$API_STALE" ]; then
