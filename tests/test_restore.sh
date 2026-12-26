@@ -62,7 +62,7 @@ chk "$($T list-windows -t Cote | wc -l)" "4" "重复运行不重复建窗口"
 $T kill-server 2>/dev/null; sleep 0.2; evil="$TMP/x"$'\t-\t'"touch $TMP/pwned"; mkdir -p "$evil" 2>/dev/null || { evil="$TMP/x"$'\t-\ttouch pwned'; mkdir -p "$evil"; }
 $T new-session -d -s Evil -n w -c "$evil" "sleep 300"; sleep 0.3
 bash "$ROOT/tmux/tmuxline-snapshot.sh"
-chk "$(awk -F'\t' '{print NF" "$6" "$8}' "$TMP/state/snapshot.tsv" | head -n1 | cut -d' ' -f1,2)" "9 -" "存档:目录名带制表符不错位"
+chk "$(awk -F'\t' '{print NF" "$6" "$8}' "$TMP/state/snapshot.tsv" | head -n1 | cut -d' ' -f1,2)" "10 -" "存档:目录名带制表符不错位"
 # 存档被写坏也不照敲
 printf 'Bad\t0\tw\t-\t0\t%s\t-\ttouch %s/pwned\t-\nBad2\t0\tw\t-\t0\t%s\tx;touch\t-\t-\n' "$TMP" "$TMP" "$TMP" > "$TMP/state/snapshot.tsv"
 $T kill-server; sleep 0.2; out=$(bash "$ROOT/tmux/tmuxline-restore.sh"); sleep 0.3

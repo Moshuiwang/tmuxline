@@ -5,7 +5,7 @@
 #   busy = 青色点(干活中) wait = 黄色点(回合完成/等你输入/等授权;不再区分绿色 done)
 #   clear = 清除标记(会话结束)
 # 2026-09-11 起同时记录切换时刻 @claude_since:只在状态真正变化时更新——回合内每次工具调用都会报 busy,
-# busy→busy 不重置计时。tmux-claude-age.sh 据此算出「当前状态持续多久」写到 @claude_age,显示在点后面。
+# busy→busy 不重置计时。额度侧栏的后台据此算出「当前状态持续多久」写到 @claude_age,显示在点后面。
 # 状态存在分屏一级:一个窗口多个 Claude 各有各的点互不覆盖,分屏关闭时状态随之消失。
 # 不在 tmux 里运行时静默退出。stdin 的 hook JSON 只用来取 agent_id(见下方子代理一段)。
 # 永远以 0 退出:PreToolUse 钩子退出码 2 会拦截工具调用,这里绝不能发生。
@@ -18,7 +18,7 @@
 #   @claude_sub_mark  标签上画的标记:1 个 ✦,2~9 个 ✦²…✦⁹,更多 ✦⁹⁺;没有子代理时不设
 # 2026-12-22:只有 SubagentStart 能点亮 ✦,工具调用只给已在列表里的续时刻、不新加。查网页的 web-fetch 子代理
 #   (Claude Code 2.1.355 实测)不触发 SubagentStart / SubagentStop,以前被工具调用点亮后没人熄灭,要挂满 30 分钟;现在它不显示 ✦。
-# 超过 SUB_STALE 秒没动静的条目视为残留,由 tmux-claude-age.sh 定时调本脚本 sub-prune 清掉。
+# 超过 SUB_STALE 秒没动静的条目视为残留,由额度侧栏的后台定时调本脚本 sub-prune 清掉。
 # 并发的钩子是异步的(并行派出几个子代理时 SubagentStart 几乎同时到),读-改-写 @claude_subs 要加 flock。
 # 测试钩子:TMUX_CLAUDE_TMUX 指定 tmux 命令,TMUX_CLAUDE_NOW 固定「现在」,TMUX_CLAUDE_LOCK 指定锁文件。
 
@@ -57,7 +57,7 @@ sub_update() {
   fi
 }
 
-# tmux-claude-age.sh 定时调用:只清过期条目。不在 Claude 进程里跑,跳过下面的 tmux / 嵌套判断。
+# 额度侧栏的后台定时调用:只清过期条目。不在 Claude 进程里跑,跳过下面的 tmux / 嵌套判断。
 if [ "$state" = sub-prune ]; then
   [ -n "$2" ] && sub_update "$2" prune
   exit 0
@@ -104,7 +104,7 @@ case "$state" in
     fi
     cur=$($T display-message -p -t "$TMUX_PANE" '#{@claude_state}' 2>/dev/null)
     [ "$cur" = "$state" ] && exit 0
-    # stuck(卡住)/ back(后台还在跑)是 tmux-claude-age.sh 按 Claude 自己的记录写的,比提醒准,提醒不覆盖
+    # stuck(卡住)/ back(后台还在跑)是额度侧栏的后台按 Claude 自己的记录写的,比提醒准,提醒不覆盖
     [ "$state" = wait ] && case $cur in stuck|back) exit 0 ;; esac
     $T set-option -p -t "$TMUX_PANE" @claude_state "$state" \; \
        set-option -p -t "$TMUX_PANE" @claude_since "$now" \; \

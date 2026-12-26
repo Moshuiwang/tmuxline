@@ -34,7 +34,7 @@ chk "$bad" "" "高度 1–60 行 $total 种组合:不超高,先舍对话、再�
 sed "s#~/.claude/tmux-claude-[a-z]*.sh#/dev/null#g; s#~/.claude/#$ROOT/claude/#g" "$ROOT/claude/tmux-status-extra.conf" > "$TMP/extra.conf"
 sed "s#~/.claude/tmux-claude-[a-z]*.sh#/dev/null#g" "$ROOT/claude/tmux-status-stage-section.conf" > "$TMP/stage.conf"
 printf 'set -g base-index 1\nsource-file %s\nsource-file %s\n' "$TMP/stage.conf" "$TMP/extra.conf" > "$TMP/conf"
-export QUOTA_SIDEBAR_STATE=$TMP/state QUOTA_SIDEBAR_RUN=$TMP/run
+export QUOTA_SIDEBAR_NO_MARKS=1 QUOTA_SIDEBAR_STATE=$TMP/state QUOTA_SIDEBAR_RUN=$TMP/run
 echo "set -g @quota_sidebar_cmd 'bash $ROOT/sidebar/quota-sidebar.sh'" >> "$TMP/conf"
 $T -f "$TMP/conf" new-session -d -s 演示 -n w -x 160 -y 40 "sleep 300"; $T set status on
 $T set -w -t 演示:1 @quota_sidebar_open 1   # 只要「开着侧栏」这个标记,底部就是一行

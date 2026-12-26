@@ -1,5 +1,5 @@
 #!/bin/bash
-# 圆点校正测试(2026-12-24):独立 tmux + 假的会话记录,看 tmux-claude-age.sh 按 Claude 自己的记录改正钩子写的状态。
+# 圆点校正测试(2026-12-24):独立 tmux + 假的会话记录,看额度侧栏的后台按 Claude 自己的记录改正钩子写的状态。
 ROOT=$(cd "$(dirname "$0")/.." && pwd); W=$(mktemp -d); T="tmux -L dottest$$"
 trap '$T kill-server 2>/dev/null; rm -rf "$W" "${TMUX_TMPDIR:-/tmp}/tmux-$UID/dottest$$"' EXIT
 fail=0; chk() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3: got '$1' want '$2'"; fail=1; fi; }
@@ -9,8 +9,8 @@ $T source-file "$ROOT/claude/tmux-status-extra.conf" 2>/dev/null
 P=$($T list-panes -F '#{pane_id}'); PID=$($T list-panes -F '#{pane_pid}'); NOW=1790000000
 get() { $T display -p -t "$P" "#{$1}"; }
 rec() { # $1=状态 $2=几秒前 $3=提问过(默认是) $4=分屏号
-  printf '{"pid":%s,"kind":"interactive","tmux":"t:@0.%s","status":"%s","statusUpdatedAt":%s000%s}' "$PID" "${4:-$P}" "$1" $((NOW - $2)) "${3-,\"promptedAt\":1}" > "$W/s/$PID.json"; }
-age() { TMUX_CLAUDE_TMUX="$T" TMUX_CLAUDE_NOW=$NOW TMUXLINE_CLAUDE_SESSIONS=$W/s bash "$ROOT/claude/tmux-claude-age.sh"; }
+  printf '{"pid":%s,"sessionId":"s1","kind":"interactive","tmux":"t:@0.%s","status":"%s","statusUpdatedAt":%s000%s}' "$PID" "${4:-$P}" "$1" $((NOW - $2)) "${3-,\"promptedAt\":1}" > "$W/s/$PID.json"; }
+age() { PYTHONDONTWRITEBYTECODE=1 QUOTA_SIDEBAR_SESSIONS=$W/s QUOTA_SIDEBAR_TMUX=$($T display -p "#{socket_path},#{pid}") TMUX_CLAUDE_NOW=$NOW python3 "$ROOT/sidebar/quota-sidebar-collect.py" --marks; }
 hookset() { $T set -p -t "$P" @claude_state "$1" ';' set -p -t "$P" @claude_since $((NOW - 9)); }
 dot() { $T display -p -t "$P" "#{E:@$1}" | grep -o '#\[fg=#[0-9a-f]*\][●○]'; }
 now() { echo "$(get @claude_state) $((NOW - $(get @claude_since))) $(get @claude_age | sed 's/#\[[^]]*\]//')"; }

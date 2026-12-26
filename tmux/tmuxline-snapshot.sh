@@ -3,6 +3,7 @@
 # 每分钟由 tmuxline-snapshot.timer 调用;只读 tmux 与 Claude 会话记录,不改任何东西。
 # 每个分屏一行(制表符分隔):会话 窗口序号 窗口名 窗口布局 分屏序号 目录 Claude会话号 监控程序命令(没有为 -)
 # 第 9 列是窗口的额度侧栏开关(on / off,没单独定过为 -);侧栏自己的分屏记成 quota-sidebar。
+# 第 10 列:窗口名是自动跟着对话名起的记 auto,人起的记 -(恢复后自动的继续跟)。
 # 监控程序只记白名单里的(TMUXLINE_RESTORE_PROGS,缺省 btop htop top-procs),参数只保留安全字符。
 # tmux 没在运行、没有分屏或恢复正在进行时不写,保留上一次的记录(断电后不会被空记录覆盖)。
 # 可用环境变量改位置(测试用):TMUXLINE_STATE_DIR、TMUXLINE_CLAUDE_SESSIONS、TMUXLINE_SOCKET。
@@ -28,7 +29,7 @@ mkdir -p "$STATE"
 exec 9>"$STATE/run.lock"   # 2026-12-14 由 lock 改名:12-14 开机拉起的 tmux 服务端还占着旧 lock
 flock -n 9 || exit 0
 
-panes=$("${T[@]}" list-panes -a -F '#{session_name}	#{window_index}	#{window_name}	#{window_layout}	#{pane_index}	#{pane_pid}	#{?@quota_sidebar_pane,1,-}	#{?@quota_sidebar,#{@quota_sidebar},-}	#{pane_current_path}' 2>/dev/null) || exit 0
+panes=$("${T[@]}" list-panes -a -F '#{session_name}	#{window_index}	#{window_name}	#{window_layout}	#{pane_index}	#{pane_pid}	#{?@quota_sidebar_pane,1,-}	#{?@quota_sidebar,#{@quota_sidebar},-}	#{?#{==:#{@auto_name},#{window_name}},auto,-}	#{pane_current_path}' 2>/dev/null) || exit 0
 [ -n "$panes" ] || exit 0
 
 # 正在运行的交互式 Claude:进程号 → 会话号 / 目录
@@ -58,12 +59,12 @@ for pid in "${!cid[@]}"; do pane_sid[$pid]=${cid[$pid]}; pane_cwd[$pid]=${ccwd[$
 
 tmp="$STATE/snapshot.tsv.tmp"
 : > "$tmp"
-while IFS=$'\t' read -r s wi wn wl pi ppid bar want cwd; do
+while IFS=$'\t' read -r s wi wn wl pi ppid bar want auto cwd; do
   sid=${pane_sid[$ppid]:--}; cmd=-
   if [ "$bar" = 1 ]; then cmd=quota-sidebar; sid=-
   elif [ "$sid" != - ]; then cwd=${pane_cwd[$ppid]}; else cmd=$(prog_cmd "$ppid"); fi
   [[ $cwd == *[[:cntrl:]]* ]] && cwd=-   # 目录名带制表符会错开后面几列,恢复时被当成命令敲进去
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$wi" "$wn" "$wl" "$pi" "$cwd" "$sid" "$cmd" "$want" >> "$tmp"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$s" "$wi" "$wn" "$wl" "$pi" "$cwd" "$sid" "$cmd" "$want" "$auto" >> "$tmp"
 done <<< "$panes"
 [ -s "$tmp" ] || { rm -f "$tmp"; exit 0; }
 cmp -s "$tmp" "$STATE/snapshot.tsv" && { rm -f "$tmp"; exit 0; }

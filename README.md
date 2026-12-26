@@ -10,19 +10,19 @@ tz 与 biai 两台机器共用的 tmux 状态栏:Claude Code / Codex / AGY (Anti
 | --- | --- | --- |
 | `tmux.conf` | `~/.tmux.conf` | tmux 主配置;末尾 `source-file` 引入下面两份状态栏片段。开头把服务端自己所在目录放到 tmux 全局 PATH 最前面,保证状态栏任务里调用的 tmux 与服务端同版本(否则时长停在 0m、青点不闪)。新会话自动改名用的名字读 `~/.claude/tmux-session-name`(一行,不入库),缺省 `TZ-server`,如 cote 写 `Cote` |
 | `claude/tmux-status-stage-section.conf` | `~/.claude/` | 两行状态栏样式(与 biai 一致的基线) |
-| `claude/tmux-status-extra.conf` | `~/.claude/` | 叠加规则:响应式收缩、圆点修正、运行时长 |
+| `claude/tmux-status-extra.conf` | `~/.claude/` | 叠加规则:响应式收缩、圆点修正 |
 | `claude/tmux-claude-usage.sh` | `~/.claude/` | 额度段渲染器(每 2 秒被状态栏调用;参数 `claude` / `codex` / `agy` / `top` 第 1 行 / `bottom` 第 2 行) |
 | `claude/tmux-claude-usage-poll.sh` | `~/.claude/` | Claude 额度轮询器:拉官方用量接口,写 `*-api.dat` 与 `*-7d.hist`,算 24h 燃速 |
 | `claude/tmux-claude-usage-rate.sh` | `~/.claude/` | 周燃速 / 上周终值计算函数(轮询器引用) |
 | `claude/tmux-usage-compact.sh` | `~/.claude/` | 窄屏用的紧凑额度段 `C95 A50 X47`;AGY(A)与 Fable(F)只显示已用较高的一个 |
-| `claude/tmux-claude-age.sh` | `~/.claude/` | 「▶ 运行时长」不计常驻监控程序及其子进程(btop、htop、top、top-procs、watch、glances,可用 `TMUXLINE_RUN_IGNORE` 覆盖);状态持续时长、闪烁开关(`●/○`、`◆/◇`、`▲/△`)、残留清理;优先用服务端自己的 tmux 可执行文件,PATH 里版本不符也照常工作 |
+| `sidebar/quota-sidebar-collect.py` | 不安装,由 `quota-sidebar` 调用 | 额度侧栏的后台,全机一份;也负责底部圆点的校正、时长、残留清理,以及窗口名跟着对话名走(2026-12-26 起代替 `tmux-claude-age.sh`) |
 | `claude/tmux-sysload.sh` | `~/.claude/` | 会话徽标下面的整机 CPU / 内存占用 ` 23%  61%`(宽屏;前 CPU 后内存,不带字母,各按 100% 留 4 格右对齐,% 位置固定,共 9 格;超 80% 黄、超 90% 红) |
 | `claude/tmux-uptime.sh` | `~/.claude/` | 宽屏会话徽标里会话名右侧的整机运行时长,灰字,四舍五入到 H / D / W / M / Y(如 `16H`、`3D`) |
 | `claude/tmux-claude-hook.sh` | `~/.claude/` | Claude Code hooks 调用,写分屏变量 `@claude_state` |
 | `claude/statusline-command.sh` | `~/.claude/` | Claude Code 自己的底部状态行(模型 / 思考深度 / 上下文占比 / 路径);显示的主机名可用 `~/.claude/statusline-host`(一行,不入库)固定,如 biai 写 `aws-ie-01` |
 | `claude/settings-hooks.snippet.json` | —(参考) | `~/.claude/settings.json` 里需要的 `hooks` 与 `statusLine` 段,手工合并 |
 | `codex/hooks.json` | `~/.codex/hooks.json` | Codex hooks,调用下面的钩子脚本 |
-| `codex/tmux-codex-hook.sh` | `~/.codex/` | 写分屏变量 `@codex_state`(菱形 `◆/◇`) |
+| `codex/tmux-codex-hook.sh` | `~/.codex/` | 写分屏变量 `@codex_state`(菱形 `◆`)和会话号 `@codex_id` |
 | `codex/tmux-codex-quota-refresh.py` | `~/.codex/` | Codex 额度刷新:用 `~/.codex/auth.json` 的令牌拉官方用量接口(失败退回 app-server 代理),写缓存与 `*-7d.hist`,同算法算燃速;只用 Python 标准库 |
 | `agy/hooks.json` | `~/.gemini/config/hooks.json` | Antigravity CLI (agy) hooks,调用下面的钩子脚本 |
 | `agy/tmux-agy-hook.sh` | `~/.gemini/` | 写分屏变量 `@agy_state`(三角形 `▲/△`),满足 agy stdout JSON 契约 |
@@ -51,7 +51,7 @@ git clone https://github.com/Moshuiwang/tmuxline ~/project/tmuxline
 
 另需:
 - `~/.claude/settings.json` 合并 `claude/settings-hooks.snippet.json` 的 `hooks` 与 `statusLine` 段;
-- `jq`、`curl`、`flock`、Python 3.12+(`tmux-claude-age.sh` 等只用 bash);仓库外没有其他依赖(2026-09-17 起 Codex 刷新不再引用本机 `~/ai-usage-widget`)。
+- `jq`、`curl`、`flock`、Python 3.12+(额度侧栏的后台);仓库外没有其他依赖(2026-09-17 起 Codex 刷新不再引用本机 `~/ai-usage-widget`)。
 
 ## 无人连接时刷新 Codex 和 AGY（可选，2026-12-23）
 

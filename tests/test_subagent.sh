@@ -1,5 +1,5 @@
 #!/bin/bash
-# 子代理标记测试(2026-09-24):在独立的 tmux server(-L)里调 tmux-claude-hook.sh / tmux-claude-age.sh,
+# 子代理标记测试(2026-09-24):在独立的 tmux server(-L)里调 tmux-claude-hook.sh 和额度侧栏的后台,
 # 看分屏变量和第 2 行标签渲染。不碰正在用的 tmux。
 ROOT=$(cd "$(dirname "$0")/.." && pwd); W=$(mktemp -d)
 S=subtest$$; T="tmux -L $S"
@@ -35,7 +35,7 @@ chk "$(get @claude_state)" "wait" "子代理工具调用不改主圆点"
 # 5 再并行派两个(同时到,考验加锁)→ ✦³
 hook sub-start "$(sub a2 SubagentStart)" & hook sub-start "$(sub a3 SubagentStart)" & wait
 chk "$(get @claude_sub_mark)" "✦³" "并行派出后共 3 个"
-chk "$(tab2)" "● 0m ✦³" "第 2 行渲染(age 由计时脚本写,这里是钩子写的 0m)"
+chk "$(tab2)" "● 0m ✦³" "第 2 行渲染(age 由后台写,这里是钩子写的 0m)"
 # 6 选中窗口用深紫、普通窗口用浅紫
 chk "$($T display -p -t "$P" '#{E:@tab2_cur}' | grep -o '#\[fg=#5b21b6\]✦³')" "#[fg=#5b21b6]✦³" "选中窗口深紫"
 chk "$($T display -p -t "$P" '#{E:@tab2}' | grep -o '#\[fg=#cba6f7\]✦³')" "#[fg=#cba6f7]✦³" "普通窗口浅紫"
@@ -57,8 +57,8 @@ chk "$(get @claude_state)|$(get @claude_sub_mark)" "|" "会话结束清空"
 # 11 十个以上显示 ✦⁹⁺
 for i in 1 2 3 4 5 6 7 8 9 10; do hook sub-start "$(sub c$i SubagentStart)"; done
 chk "$(get @claude_sub_mark)" "✦⁹⁺" "十个以上"
-# 12 分屏里已经没有 claude 进程(这里是 sleep)→ 计时脚本连同子代理标记一起清
-TMUX_CLAUDE_TMUX="$T" TMUX_CLAUDE_NOW=$NOW bash "$ROOT/claude/tmux-claude-age.sh"
+# 12 分屏里已经没有 claude 进程(这里是 sleep)→ 后台连同子代理标记一起清
+PYTHONDONTWRITEBYTECODE=1 QUOTA_SIDEBAR_SESSIONS=$W/none QUOTA_SIDEBAR_TMUX=$($T display -p "#{socket_path},#{pid}") TMUX_CLAUDE_NOW=$NOW python3 "$ROOT/sidebar/quota-sidebar-collect.py" --marks
 chk "$(get @claude_subs)|$(get @claude_sub_mark)" "|" "Claude 进程没了一并清掉"
 # 13 没有 SubagentStart 的子代理(web-fetch)调工具:不点亮;不影响别的条目
 hook sub-start "$(sub d1 SubagentStart)"; hook busy "$(sub w1 PreToolUse)"

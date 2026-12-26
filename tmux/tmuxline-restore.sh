@@ -31,7 +31,7 @@ trap 'rm -f "$BAR_PAUSE"' EXIT
 
 declare -A skip made winid lastpane hasbar
 cur_win=
-while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd want; do
+while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd want auto; do
   [ -n "$s" ] || continue
   [ -n "${skip[$s]:-}" ] && continue
   if [ -z "${made[$s]:-}" ]; then
@@ -52,6 +52,7 @@ while IFS=$'\t' read -r s wi wn wl pi cwd sid cmd want; do
     fi
     winid[$key]=${out% *}; pane=${out#* }; lastpane[$key]=$pane
     case ${want:-} in on|off) "${T[@]}" set-option -w -t "${winid[$key]}" @quota_sidebar "$want" ;; esac
+    [ "${auto:-}" = auto ] && "${T[@]}" set-option -w -t "${winid[$key]}" @auto_name "$wn"
   else
     # 从上一个新建的分屏往后切:新分屏排在它后面,编号顺序与记录一致;
     # 从窗口(当前分屏)切会插在第 1 个后面,顺序倒过来,select-layout 后程序跑到别的格子里(2026-12-14 cote 上下两个 btop 对调)
