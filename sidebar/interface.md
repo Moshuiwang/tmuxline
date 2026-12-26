@@ -43,6 +43,7 @@ claude: 5h 剩88% 2h10m后重置; 7d 剩12% 2d4h后重置; 7d_fable 剩48% 2d4h�
 | `used_percent`、`remaining_percent` | 已用、剩余 |
 | `resets_at`、`resets_in_seconds`、`window_seconds` | 何时重置、还有多久、一轮多长 |
 | `reset_passed` | 过了重置时刻还没新数，已用未知（多半已经清零） |
+| `not_started` | 没用过，还没开始计时；这时重置时刻为 `null` |
 | `elapsed_percent`、`ahead_percent` | 这一轮时间过了几成；已用减去它，正数 = 用得比时间快 |
 
 `claude_sessions`：`files` 是这个 tmux 里有几份 Claude 会话记录，`parsed` 是读懂了几份。**`parsed` 比 `files` 少，就是有对话没列进 `windows`**（多半是 Claude 升级改了格式），这时别当成「没人在等」。

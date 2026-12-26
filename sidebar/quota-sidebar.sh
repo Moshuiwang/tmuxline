@@ -17,7 +17,7 @@ set -u
 umask 077   # 运行目录和里面的文件只给自己看
 W=16; MIN=120   # 左右边框各 1 格 + 里面 14 格(quota-sidebar-collect.py 的 W)
 
-server_tmux() {   # PATH 里的 tmux 可能与服务端版本不符,用服务端自己的(同 tmux-claude-age.sh)
+server_tmux() {   # PATH 里的 tmux 可能与服务端版本不符,用服务端自己的
   local sexe; T=tmux
   [ -n "${TMUX:-}" ] || return 0
   spid=${TMUX#*,}; spid=${spid%%,*}
@@ -32,16 +32,26 @@ line() {
     [ "$now" = on ] || $T set -t "$s" status on
   done < <($T list-sessions -F '#{session_id}|#{E:@one_line_want}|#{status}|#{@tab_level}|#{?#{E:@one_line_want},#{E:@tab_level_want},0}' 2>/dev/null)
 }
-# 状态栏每 2 秒调一次,只做幂等的设置,不用排队也不用下面那些准备
-if [ "${1:-}" = line ]; then server_tmux; line; exit 0; fi
-
-SELF=$(readlink -f "$0")
 RUN=${QUOTA_SIDEBAR_RUN:-}
 if [ -z "$RUN" ]; then
   RUN=${XDG_RUNTIME_DIR:-/run/user/$UID}; [ -d "$RUN" ] && [ -w "$RUN" ] || RUN=$HOME/.cache
   RUN+=/quota-sidebar
 fi
 STATE=${QUOTA_SIDEBAR_STATE:-$HOME/.local/state/quota-sidebar}
+start_collector() {   # 已经有一份在跑时它自己会退出。报错接着往后写,只留最近一段
+  local self; self=$(readlink -f "$0")
+  mkdir -p "$RUN" || return
+  [ "$(stat -c %s "$RUN/error.log" 2>/dev/null || echo 0)" -gt 65536 ] && tail -c 16384 "$RUN/error.log" > "$RUN/error.log.tmp" && mv "$RUN/error.log.tmp" "$RUN/error.log"
+  setsid -f /usr/bin/python3 "${self%/*}/quota-sidebar-collect.py" "$RUN" </dev/null >/dev/null 2>>"$RUN/error.log" 7>&- 8>&- 9>&-
+}
+# 状态栏每 2 秒调一次:只做幂等的设置,不排队;后台没在跑就拉起来(底部的圆点、时长和窗口名靠它,侧栏全关时也要有)
+if [ "${1:-}" = line ]; then
+  server_tmux; line
+  at=0; [ -r "$RUN/frame" ] && read -r at _ < "$RUN/frame"
+  [[ $at =~ ^[0-9]+$ ]] && [ $((EPOCHSECONDS - at)) -le 20 ] || start_collector
+  exit 0
+fi
+SELF=$(readlink -f "$0")
 
 # 把三段拼成 V。放不下时先去掉账号之间的空行,再按重要性从下往上舍:先少列对话,再从最后一个账号起去掉标尺,再从最后一个账号起整个去掉,机器和网络留到最后。
 # 用 show_pane 的 L(整个文件,已去掉标题行)rows nm na sizes;顺便记下哪几行的点要闪(blink)
@@ -103,13 +113,16 @@ show_pane() {
     read -r at sum _ <<< "$head"
     if [[ $head =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+\ [0-9]+(\ [0-9]+/[0-9]+)*$ ]] && [ $((EPOCHSECONDS - at)) -le 20 ]; then
       # 内容没变、窗口没变:只看了第一行就继续等,最多换一下在闪的点
-      if [ "$resized" = 0 ] && [ "$sum" = "$shown" ]; then flash; read -r -t 2 -u 7; continue; fi
+      if [ "$resized" = 0 ] && [ "$sum" = "$shown" ]; then
+        if [ -e "$RUN/idle" ]; then read -r -t 8 -u 7; else flash; read -r -t 2 -u 7; fi   # idle:没人连着 tmux,放慢
+        continue
+      fi
     else head=; fi
     [ "$resized" = 1 ] && { resized=0; read -r rows _ < <(stty size 2>/dev/null); [[ ${rows:-} =~ ^[1-9][0-9]*$ ]] || rows=24; full=$rows; rows=$((full > 3 ? full - 2 : 1)); }
     if [ -z "$head" ]; then
       if [ $((EPOCHSECONDS - started)) -ge 10 ]; then
         started=$EPOCHSECONDS
-        setsid -f /usr/bin/python3 "${SELF%/*}/quota-sidebar-collect.py" "$RUN" </dev/null >/dev/null 2>"$RUN/error.log" 7>&- 8>&-
+        start_collector
       fi
       at=0; shown=; foot=; blink=(); V=("启动中        ")
     else
@@ -174,7 +187,7 @@ case ${1:-} in
   quota)
     jq -er --arg id "${2:-}" "$JQ"' [.accounts[] | select($id == "" or .id == $id)] | if length == 0 then empty else .[] end
       | "\(.id)\(if .updated_at == null then ": 没有数据" else (if .stale then "(旧数据,\(.age_seconds|t)前)" else "" end) + ": " + ([.limits[]
-        | if .reset_passed then "\(.id) 过了重置时刻,用量未知" else "\(.id) 剩\(.remaining_percent|p)" + (if .resets_in_seconds then " \(.resets_in_seconds|t)后重置" else "" end) end] | join("; ")) end)"' <<< "$j" ||
+        | if .reset_passed then "\(.id) 过了重置时刻,用量未知" elif .not_started then "\(.id) 剩\(.remaining_percent|p) 没开始计时" else "\(.id) 剩\(.remaining_percent|p)" + (if .resets_in_seconds then " \(.resets_in_seconds|t)后重置" else "" end) end] | join("; ")) end)"' <<< "$j" ||
       { echo "没有这个账号:${2:-}" >&2; exit 1; }
     exit 0 ;;
   talks)

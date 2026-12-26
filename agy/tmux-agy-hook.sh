@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 由 Antigravity CLI (agy) hooks (~/.gemini/config/hooks.json) 调用，把本会话状态写到所在
 # tmux 分屏的 @agy_state 变量。窗口标签第 2 行把它渲染成彩色三角形(见 claude/tmux-status-extra.conf)：
-#   busy = 青色闪烁 ▲/△ (干活中) ← PreInvocation
+#   busy = 青色 ▲ (干活中) ← PreInvocation
 #   wait = 黄色 ▲ (回合完成/等你输入) ← Stop
 #   clear = 清除标记
 #

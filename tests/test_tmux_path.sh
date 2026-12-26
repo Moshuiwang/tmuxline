@@ -2,7 +2,7 @@
 # PATH 里的 tmux 与服务端版本不一致时的回归测试(2026-12-11)。
 # 事故:tz 的服务端是 ~/.local/bin/tmux 3.8,但 tmux 全局环境 PATH 里没有 ~/.local/bin,
 # #() 状态栏任务与 run-shell 里裸调的 tmux 落到 /usr/bin/tmux 3.4,连 3.8 服务端报「server exited unexpectedly」,
-# 计时脚本把错误吞掉 → 时长永远停在钩子写的 0m、青点不闪;会话自动改名也同样失效。
+# 当时的计时脚本(现在并进额度侧栏的后台)把错误吞掉 → 时长永远停在钩子写的 0m;会话自动改名也同样失效。
 # 做法:在独立 tmux server(-L)里,把服务端全局 PATH 的最前面放一个「版本不符」的假 tmux(只会报上面那句错),
 # 用 run-shell 调脚本(与 #() 任务同一套环境:全局 PATH + 指向本服务端的 TMUX)。不碰正在用的 tmux。
 ROOT=$(cd "$(dirname "$0")/.." && pwd); S=pathtest$$; TMP=$(mktemp -d)
@@ -14,7 +14,7 @@ chk() { if [ "$1" = "$2" ]; then echo "ok   $3 → $1"; else echo "FAIL $3: got 
 
 mkdir -p "$TMP/fakebin"
 printf '#!/bin/sh\necho "server exited unexpectedly" >&2\nexit 1\n' > "$TMP/fakebin/tmux"; chmod +x "$TMP/fakebin/tmux"
-cp "$(command -v sleep)" "$TMP/claude"   # 分屏里要有名为 claude 的进程,否则计时脚本会当残留把状态清掉
+cp "$(command -v sleep)" "$TMP/claude"   # 分屏里要有名为 claude 的进程,否则后台会当残留把状态清掉
 BADPATH="$TMP/fakebin:/usr/bin:/bin"
 printf 'Cote\n' > "$TMP/name"
 
@@ -26,12 +26,11 @@ chk "$($T ls -F '#S')" "Cote" "PATH 里 tmux 版本不符时,会话自动改名�
 $T source-file "$ROOT/tmux.conf" 2>/dev/null; $T source-file "$ROOT/tmux.conf" 2>/dev/null   # prefix+r 重载两次
 chk "$($T show-environment -g PATH | sed "s/^PATH=//" | tr ':' '\n' | grep -c "^${REAL%/*}\$")" "1" "重载多次后 PATH 里服务端目录只出现一次"
 
-# 2 计时脚本兜底:不加载 tmux.conf(全局 PATH 仍是版本不符的 tmux),时长也要更新、青点也要翻
-NOW=1790000002   # NOW/2%2 = 1 → @blink 应写成 1
+# 2 后台兜底:不加载 tmux.conf(全局 PATH 仍是版本不符的 tmux),时长也要更新
+NOW=1790000002
 PATH="$BADPATH" $T2 -f /dev/null new-session -d -x 200 -y 20 "$TMP/claude 300"
 P=$($T2 list-panes -F '#{pane_id}')
 $T2 set -p -t "$P" @claude_state busy \; set -p -t "$P" @claude_since $((NOW - 300)) \; set -p -t "$P" @claude_age 0m
-$T2 run-shell "TMUX_CLAUDE_NOW=$NOW bash $ROOT/claude/tmux-claude-age.sh"
+$T2 run-shell "TMUX_CLAUDE_NOW=$NOW PYTHONDONTWRITEBYTECODE=1 QUOTA_SIDEBAR_SESSIONS=$TMP/none python3 $ROOT/sidebar/quota-sidebar-collect.py --marks"
 chk "$($T2 display -p -t "$P" '#{@claude_age}')" "5m" "版本不符的 PATH 下,忙了 5 分钟的分屏时长从 0m 更新为 5m"
-chk "$($T2 show -gv @blink 2>/dev/null)" "1" "版本不符的 PATH 下,青点闪烁开关 @blink 照常翻"
 exit $fail

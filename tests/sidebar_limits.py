@@ -61,6 +61,17 @@ for name in NAMES + ["", "🇹🇿tz", "👀" * 9, "很长的会话名字啊啊"
         check(f"会话 {name} {up}", q.head_line(name, up))
 check("时间", q.foot_line(NOW))
 
+# 标尺上的字母:任何用量、任何时刻都不盖住最右的粗点、最左的细点和竖线;最右没意义就在最右,要挪就和右边隔一个点(放得下的话)
+for used, here in itertools.product(range(101), [None, *range(W)]):
+    reset = None if here is None else NOW + 7 * 86400 - (here * 7 * 86400 // W + 60)
+    line = clean(q.track(q.Limit("7d", "7D", used, reset, 7 * 86400, True, True), NOW, q.CLAUDE, False))
+    full, at = sum((i + 0.5) * 100 / W <= used for i in range(W)), line.find("7D")
+    busy = {full - 1, full, here} & set(range(W))
+    want = "".join("\u2223" if i == here else "\u2022" if i < full else "\u00b7" for i in range(W))
+    ok = at >= 0 and all(line[i] == want[i] for i in range(W) if i not in (at, at + 1)) and not busy & {at, at + 1}
+    if not ok or not busy & {W - 1, W - 2} and at != W - 2 or at != W - 2 and at + 2 in busy and any(not busy & {p, p + 1, p + 2} for p in range(W - 2)):
+        bad.append((f"字母位置 用{used} 竖线{here}", line, at))
+
 # 按窗口编号排;去留次序:卡住 → 没看过 → 看过 → 在干活 → 后台还在跑;一个窗口只写最要紧的;没提过问的不列;刚停下 5 秒内当还在干活
 def talk(i, state, old, seen=False, asked=True):
     return q.Talk("claude", f"{i}-{old}", f"@{i}", f"%{i}", state, NOW - old, seen, 0, "", "", "", asked)
@@ -68,19 +79,21 @@ table = {f"@{i}": q.Window(str(i), "w", "x", str(i)) for i in range(1, 10)}
 todo, ranks = Q.lines(table, [talk(1, "your_turn", 900, True), talk(2, "your_turn", 60), talk(3, "asking", 30), talk(4, "your_turn", 9000, asked=False),
                               talk(5, "background", 10), talk(6, "working", 10), talk(6, "your_turn", 99, True), talk(2, "working", 500),
                               talk(7, "your_turn", 9999, True), talk(8, "your_turn", 2), talk(9, "unknown", 50)], NOW)
-got = [clean(x).split(":")[0].strip() for x in todo], ranks, [next(k for k in ("RED", "YELLOW", "DIM", "BLUE") if x.startswith(q.c(getattr(q, k), clean(x)[0]))) for x in todo]
+got = [clean(x).split(":")[0].strip() for x in todo], ranks, [next(k for k in ("RED", "YELLOW", "DIM", "LONG", "BLUE") if x.startswith(q.c(getattr(q, k), clean(x)[0]))) for x in todo]
 if got != (["\u25cf 1", "\u25cf 2", "? 3", "\u25cf 5", "\u25cf 6", "\u25cf 7", "\u25cf 8"], ["3", "1", "0", "6", "4b", "2", "5b"],
-           ["DIM", "YELLOW", "RED", "BLUE", "BLUE", "DIM", "BLUE"]):
+           ["DIM", "YELLOW", "RED", "BLUE", "BLUE", "LONG", "BLUE"]):
     bad.append(("对话顺序", str(got), 0))
 
 # 看没看过:十分钟内按过键的客户端,眼前的窗口才算在看;窗口名里有 | 也不错位
 import types
+def pane(window, index, pane_id, name, **more):
+    row = dict.fromkeys(q.Pane._fields, "") | dict(window=window, session="$0", index=str(index), pane=pane_id, session_name="s", name=name) | more
+    return "P|" + "|".join(row.values()) + "\n"
 att = Q(None)
 att.sock = "x"
 now = int(time.time())
 real = q.subprocess.run
-q.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout="P|@1|$0|1|%1||||||s||a|b\nP|@2|$0|2|%2|\u2726\u00b2|x:1 y:2||||||s|c\n".replace("||||||s||a|b", "||||||||s|a|b")
-                                                         .replace("y:2||||||s", "y:2||||||s") + f"C|@1|{now - 30}\nC|@2|{now - 700}\n")
+q.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout=pane("@1", 1, "%1", "a|b") + pane("@2", 2, "%2", "c", sub_mark="\u2726\u00b2", subs="x:1 y:2") + f"C|@1|{now - 30}\nC|@2|{now - 700}\n")
 table, subs, looking = att.windows()
 q.subprocess.run = real
 if looking != {"@1"} or table["@1"].name != "a|b" or subs != {"%2": "\u00b2"}:
@@ -90,7 +103,7 @@ if looking != {"@1"} or table["@1"].name != "a|b" or subs != {"%2": "\u00b2"}:
 for n, left, right in itertools.product((0, 1, 4, 5, 8, 13, 14, 15, 40), ("x", "长"), ("", "Plus", "Standard", "Enterprise", "企业版超长套餐名")):
     for stale, limits in itertools.product((0, 86000), range(7)):
         row = [q.Account("a", (left * n + " " + right).strip(), q.CLAUDE, NOW - stale,
-                [q.Limit("x", "57FAG3"[i], 100, NOW + 6 * 86400, 7 * 86400, True, True) for i in range(limits)])]
+                [q.Limit("x", ("5H", "7D", "Fa", "Ar", "Gm", "3P")[i], 100, NOW + 6 * 86400, 7 * 86400, True, True) for i in range(limits)])]
         blocks = q.quota_blocks(q.load_conf(), row * 8, NOW)
         if len(blocks) != 8 or any(len(b) != 1 + 2 * limits for b in blocks) or n and clean(blocks[0][0])[0] not in left + right:
             bad.append((f"账号 {n}{left} {right}", clean(blocks[0][0]), len(blocks[0])))

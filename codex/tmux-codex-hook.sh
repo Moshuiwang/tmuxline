@@ -6,9 +6,9 @@
 #   clear    = 线程退出         ← SessionEnd(只把该线程从「在忙」集合里去掉,不清分屏)
 # 2026-09-14 精简:去掉了 PermissionRequest 的延迟变黄和 Pre/PostToolUse 的撤销逻辑(3 个钩子),
 # 只保留回合开始/结束/退出三处;被 kill、崩溃等 SessionEnd 不触发的残留由
-# ~/.claude/tmux-claude-age.sh 每 2 秒按进程树清理。
+# 额度侧栏的后台(sidebar/quota-sidebar-collect.py)按进程树清理。
 # 同时记录切换时刻 @codex_since(只在状态真正变化时更新,busy→busy 不重置),
-# tmux-claude-age.sh 据此算出「当前状态持续多久」写到 @codex_age,显示在菱形后面。
+# 额度侧栏的后台据此算出「当前状态持续多久」写到 @codex_age,显示在菱形后面。
 # 永远以 0 退出。
 #
 # 2026-09-18 实测(codex 0.155):hooks 由后台 `codex app-server` 守护进程执行,不是分屏里的 TUI 进程——
@@ -19,7 +19,7 @@
 #    session_id,但没有父子字段)。派出的线程每轮结束都触发 Stop、归档触发 SessionEnd,主线程明明还在干活,
 #    分屏却被改成「等你」甚至清空。改为按 session_id 记「在忙」集合 @codex_busy:UserPromptSubmit 加入、
 #    Stop / SessionEnd 移除;集合非空 = busy,清空 = wait。派出线程的回合没有 UserPromptSubmit,不会加入。
-#    集合与状态一起由 tmux-claude-age.sh 在 codex 进程退出后清掉。
+#    集合与状态一起由额度侧栏的后台在 codex 进程退出后清掉。
 #
 # 嵌套运行不算——Claude 在自己的分屏里用 Bash 起 `codex exec`(或 Codex 起另一个 codex),
 # 那个无头进程继承了同一个 TMUX_PANE,会把菱形画到宿主的分屏上。
@@ -58,6 +58,9 @@ nested() {
 }
 nested && exit 0
 
+# 2026-12-26:后台 app-server 一直带着最初拉起它的那个 tmux 的地址;那个 tmux 关掉后,状态全发到不存在的地方、菱形不亮。
+# 连不上就当没有,改找默认的 tmux。
+[ -n "${TMUX:-}" ] && ! tmux list-sessions >/dev/null 2>&1 && unset TMUX TMUX_PANE
 pane="${TMUX_PANE:-}"
 if [ -n "$pane" ]; then
   actual_pane="$(tmux display-message -p -t "$pane" '#{pane_id}' 2>/dev/null || true)"
@@ -96,7 +99,10 @@ busy_del() { [ -z "$sid" ] && return; local out="" s; for s in $busy_set; do [ "
 busy_save() { if [ -n "$busy_set" ]; then tmux set-option -p -t "$pane" @codex_busy "$busy_set" >/dev/null 2>&1; else tmux set-option -p -t "$pane" -u @codex_busy >/dev/null 2>&1; fi; }
 
 case "$state" in
-  busy)     busy_add; busy_save; apply_state busy ;;
+  busy)     busy_add; busy_save; apply_state busy
+            # 会话号给额度侧栏的后台查对话名(窗口名跟着它走);派出的线程没有 UserPromptSubmit,不会盖掉主线程的
+            [[ $sid =~ ^[A-Za-z0-9-]{1,64}$ ]] && [ "$(tmux display-message -p -t "$pane" '#{@codex_id}' 2>/dev/null)" != "$sid" ] &&
+              tmux set-option -p -t "$pane" @codex_id "$sid" >/dev/null 2>&1 ;;
   wait-now) busy_del; busy_save; if [ -n "$busy_set" ]; then apply_state busy; else apply_state wait; fi ;;
   clear)    busy_del; busy_save   # 线程退出:只把它从集合去掉;集合空了且分屏还显示在忙,才降为「等你」。分屏级清理交给进程树
             [ -z "$busy_set" ] && [ "$(tmux display-message -p -t "$pane" '#{@codex_state}' 2>/dev/null)" = busy ] && apply_state wait ;;

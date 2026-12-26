@@ -15,7 +15,6 @@ MAP=(
   "claude/tmux-claude-usage-poll.sh     $HOME/.claude/tmux-claude-usage-poll.sh"
   "claude/tmux-claude-usage-rate.sh     $HOME/.claude/tmux-claude-usage-rate.sh"
   "claude/tmux-usage-compact.sh         $HOME/.claude/tmux-usage-compact.sh"
-  "claude/tmux-claude-age.sh            $HOME/.claude/tmux-claude-age.sh"
   "claude/tmux-sysload.sh               $HOME/.claude/tmux-sysload.sh"
   "claude/tmux-uptime.sh                $HOME/.claude/tmux-uptime.sh"
   "claude/tmux-claude-hook.sh           $HOME/.claude/tmux-claude-hook.sh"
@@ -59,5 +58,8 @@ for entry in "${MAP[@]}"; do
   fi
   ln -s "$abs" "$dst" && echo "链接    $dst → $abs"
 done
+# 2026-12-26 去掉的脚本:只清指向本仓库的旧链接
+old=$HOME/.claude/tmux-claude-age.sh
+[ "$MODE" != --check ] && [ -L "$old" ] && [ "$(readlink "$old")" = "$ROOT/claude/tmux-claude-age.sh" ] && rm "$old" && echo "清掉旧链接 $old"
 [ "$MODE" = --check ] || echo "完成。状态栏脚本每 2 秒重新调用,不需要重启 tmux;tmux.conf 改动需 prefix+r 重载。"
 exit $rc

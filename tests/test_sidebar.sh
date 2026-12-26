@@ -1,11 +1,15 @@
 #!/bin/bash
 # 额度侧栏窗口测试:独立 tmux 服务端(-L)+ 临时目录,不碰正在用的 tmux、缓存和侧栏。
+# 用法:test_sidebar.sh [look|open]  look = 侧栏里的画面、对话、接口;open = 底部一行两行、开关、改大小、断电恢复。不带参数两半都跑(互不相干,run.sh 里同时跑)。
+PART=${1:-all}
+if [ "$PART" = all ]; then bash "$0" look; a=$?; bash "$0" open; exit $((a | $?)); fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd); I=sidebartest$$; O=sidebartest$$o
 TMP=$(mktemp -d)
 export QUOTA_SIDEBAR_STATE=$TMP/state QUOTA_SIDEBAR_RUN=$TMP/run TMUX_CLAUDE_DIR=$TMP/c TMUX_CODEX_STATE_DIR=$TMP/x TMUX_AGY_STATE_DIR=$TMP/a
 export TMUXLINE_SOCKET=$I TMUXLINE_STATE_DIR=$TMP/snap TMUXLINE_CLAUDE_SESSIONS=$TMP/none TMUXLINE_CLAUDE_CMD="echo R"
 export QUOTA_SIDEBAR_SESSIONS=$TMP/sessions
 unset TMUX TMUX_PANE QUOTA_SIDEBAR_TMUX
+export QUOTA_SIDEBAR_NO_MARKS=1   # 这里手工摆圆点,后台别按真实进程改掉;那部分在 test_dots.sh、test_collector.sh
 mkdir -p "$TMP/sessions"
 mkdir -p "$TMP"/{state,run,c,x,x-2,a}
 printf 'TIMEZONE=Asia/Shanghai\nSIDEBAR_PING=\n' > "$TMP/c/tmuxline.conf"
@@ -29,8 +33,9 @@ source-file $ROOT/sidebar/quota-sidebar.conf
 C
 # 状态栏里的额度脚本换成只报参数的假脚本:否则会在测试里真的去查额度接口
 printf '#!/bin/bash\n[ "$1" = poll ] || echo "<$1>"; echo "$1" >> %s/called\n' "$TMP" > "$TMP/fake.sh"
-sed "s#~/.claude/tmux-claude-usage.sh#$TMP/fake.sh#g; s#~/.claude/tmux-claude-age.sh#/dev/null#g" "$ROOT/claude/tmux-status-stage-section.conf" > "$TMP/stage.conf"   # 这份先载入,也要换,否则画到一半会真查
-sed "s#~/.claude/tmux-claude-usage.sh#$TMP/fake.sh#g; s#~/.claude/tmux-claude-age.sh#/dev/null#; s#~/.claude/#$ROOT/claude/#g" "$ROOT/claude/tmux-status-extra.conf" > "$TMP/extra.conf"
+sed "s#~/.claude/tmux-claude-usage.sh#$TMP/fake.sh#g" "$ROOT/claude/tmux-status-stage-section.conf" > "$TMP/stage.conf"   # 这份先载入,也要换,否则画到一半会真查
+sed "s#~/.claude/tmux-claude-usage.sh#$TMP/fake.sh#g; s#~/.claude/#$ROOT/claude/#g" "$ROOT/claude/tmux-status-extra.conf" > "$TMP/extra.conf"
+api() { bash "$ROOT/sidebar/quota-sidebar.sh" status | jq -r "$1"; }
 wait_for() { for _ in $(seq 60); do [ "$(eval "$1" 2>/dev/null)" = "$2" ] && break; sleep 0.1; done; chk "$(eval "$1")" "$2" "$3"; }
 visit() { local w; for w in w1 w2 w3; do $T select-window -t A:$w; sleep 0.2; done; $T select-window -t A:w1; }   # 尺寸只在切到那个窗口时才变
 panes() { $T list-panes -a -F '#{window_name}:#{pane_width}' | tr '\n' ' '; }
@@ -42,7 +47,7 @@ chk "$(panes)" "w1:159 w2:159 " "默认不开"
 key() { $U send-keys -t o C-b "$1"; }
 key b; wait_for panes "w1:142 w1:16 w2:159 " "b 只开当前窗口"
 W1=$($T display -p -t A:w1 '#{window_id}'); box() { $T capture-pane -p $1 -t "$W1.2"; }; side() { box | sed 's/^[│├╭╰]//; s/[│┤╮╯]$//'; }
-wait_for "side | grep -c ^[57][•·∣]" 8 "侧栏里有画面"
+wait_for "side | grep -c '^[•·∣]*[57][HD][•·∣]*\$'" 8 "侧栏里有画面"
 up=$(bash "$ROOT/claude/tmux-uptime.sh"); first() { box | head -n1; }
 wait_for first "╭ A ─────── $up ╮" "标题嵌在上边框:会话名和开机多久"
 foot() { box | tail -n1; }; clock() { [ "$(foot)" = "╰────── $(TZ=Asia/Shanghai date +%H:%M) ─╯" ]; echo $?; }
@@ -53,6 +58,7 @@ $T rename-session -t A "改名"; wait_for first "╭ 改名 ──── $up ╮
 $T rename-session -t 改名 "名字特别长的会话abc"; wait_for first "╭ 名字特别  $up ╮" "会话名太长:截短,开机时长还在"
 $T rename-session -t "名字特别长的会话abc" A; wait_for first "╭ A ─────── $up ╮" "改回来"
 chk "$($T display -p -t A:w1 '#{pane_index}')" 1 "光标留在原处"
+if [ "$PART" = open ]; then
 # 底部一行 / 两行
 st() { $T show -v -t A status; }; tab() { $T display -p -t "A:$1" "$($T show -gwv window-status-format)" | sed 's/#\[[^]]*\]//g; s/ *$//'; }
 rm -f "$TMP/called"; wait_for "$U capture-pane -p -t o | tail -n2 | grep -c w1" 1 "开着侧栏:底部一行"
@@ -81,6 +87,7 @@ key u; wait_for bar "<top> <bottom> " "一直显示:侧栏和底部都有"
 key u; $T select-window -t A:w2; wait_for bar "" "一直不显示:没开侧栏也没有"
 $T set -gu @quota_bar; $T run-shell '#{@quota_sidebar_cmd} init'; chk "$($T show -gv @quota_bar)" off "重载后记得是哪一档"
 key u; chk "$(sleep 0.5; cat "$TMP/state/bar")" auto "再按回到自动"; $T select-window -t A:w1
+else
 # 要你管的对话:用假的会话文件,进程号借测试分屏里的 shell(它的 TMUX 就是测试服务端)
 ses() { # $1=窗口 $2=状态 $3=等什么 $4=几秒前
   local pid pane wid; read -r pid pane wid < <($T list-panes -t "A:$1" -F '#{pane_pid} #{pane_id} #{window_id}' | head -n1)
@@ -117,14 +124,13 @@ for change in '.waitingFor={"type":"permission"}|.status="waiting"' '.statusUpda
 done; rm -f "$TMP"/sessions/*
 echo '{bad' > "$TMP/sessions/1.json"; ses w2 waiting "input needed" 0; wait_for todo "? 2:w2 0m|" "坏文件不影响"
 # 给 AI 读的接口
-api() { bash "$ROOT/sidebar/quota-sidebar.sh" status | jq -r "$1"; }
 wait_for "api '.windows[0] | [.label,.state,.needs_you,.blocked,.window_name] | map(tostring) | join(\" \")'" "2 asking true true w2" "接口:哪个窗口在问你"
 chk "$(api '[.accounts[].id] | join(" ")')" "claude codex codex2 agy" "接口:四个账号"
 chk "$(api '.accounts[0].limits[1] | [.id,.used_percent,.remaining_percent,.window_seconds] | map(tostring) | join(" ")')" "7d 85 15 604800" "接口:额度数字"
 chk "$(stat -c %a "$TMP/run/status.json" "$TMP/run/frame" | tr '\n' ' ')" "600 600 " "接口文件只有自己能读"
 blank() { side | sed '1d;$d' | sed '/^? /,$d' | grep -c '^ *$'; }
 chk "$(blank)" 3 "放得下:账号之间有空行"
-rulers() { side | grep -c '^[57F][•·∣]'; }; R41=$(rulers)
+rulers() { side | grep -c '^[•·∣]*\(5H\|7D\|Fa\)[•·∣]*$'; }; R41=$(rulers)
 $U resize-window -t o -x 159 -y 31; wait_for "blank; side | grep -c '^? 2:w2'" "0
 1" "放不下:先去掉空行,对话还在"; chk "$(rulers)" "$R41" "去掉空行:标尺一条不少"
 $U resize-window -t o -x 159 -y 24; wait_for "side | grep -c '^? 2:w2'" 0 "窗口矮:先不列对话"
@@ -132,6 +138,8 @@ chk "$(side | grep -c ^󰋊) $(side | grep -c '^Claude\|^Codex\|^AGY')" "1 4" "�
 $U resize-window -t o -x 159 -y 12; wait_for "side | grep -c '^Claude\|^Codex\|^AGY'" 1 "更矮:从最后一个账号起去掉"
 chk "$(side | grep -c ^󰋊)" 1 "更矮:服务器状态还在"
 $U resize-window -t o -x 159 -y 41; rm -f "$TMP"/sessions/*; wait_for todo "" "对话关了就不列"
+fi
+if [ "$PART" = open ]; then
 key B; wait_for panes "w1:142 w1:16 w2:142 w2:16 " "B 全部打开"
 chk "$(pgrep -fc "quota-sidebar-collect.py $TMP/run")" 1 "后台只有一份"
 $T new-window -d -t A: -n w3 -c "$TMP" "bash --norc"; wait_for panes "w1:142 w1:16 w2:142 w2:16 w3:142 w3:16 " "新窗口自动带上"
@@ -176,6 +184,7 @@ chk "$($T show -wqv -t A:w3 pane-border-lines)" "" "关掉后窗口设置还原"
 for _ in $(seq 100); do pgrep -f "quota-sidebar-collect.py $TMP/run" >/dev/null || break; sleep 0.1; done
 chk "$(pgrep -fc "quota-sidebar-collect.py $TMP/run")" 0 "全关后后台退出"
 touch -d "1 hour ago" "$TMP/run/status.json"; chk "$(api .schema)" 1 "侧栏全关后接口现算"
+fi
 chk "$(cat "$TMP/run/error.log" 2>/dev/null)" "" "后台没有报错"
 chk "$(find "$TMP" -name "*.last" | wc -l)" 0 "测试没有触发额度查询"
 exit $fail
