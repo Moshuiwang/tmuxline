@@ -12,7 +12,7 @@
 
 - 名字 `quota-sidebar`，放在本仓库 `sidebar/`；ops 仓库只留一个链接。
 - 今日 token 第一版不放；以后要放只算本机的。
-- 时间按北京时间显示，读 `~/.claude/tmuxline.conf` 的 `TIMEZONE`。
+- 重置时刻按北京时间显示，读 `~/.claude/tmuxline.conf` 的 `TIMEZONE`；右下角的钟用本机时区（2026-12-27 改）。
 - 先看演示，再装到正在用的环境（12-24 已看过并同意部署）。
 
 ## 和 aiusage 的关系

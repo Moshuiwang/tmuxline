@@ -53,21 +53,20 @@ if [ "${1:-}" = line ]; then
 fi
 SELF=$(readlink -f "$0")
 
-# 把三段拼成 V。放不下时先去掉账号之间的空行,再按重要性从下往上舍:先少列对话,再从最后一个账号起去掉标尺,再从最后一个账号起整个去掉,机器和网络留到最后。
+# 把三段拼成 V。账号之间不空行:以前放得下才空,对话多一个少一个整段就跟着跳。放不下时按重要性从下往上舍:先少列对话,再从最后一个账号起去掉标尺,再从最后一个账号起整个去掉,机器和网络留到最后。
 # 用 show_pane 的 L(整个文件,已去掉标题行)rows nm na sizes;顺便记下哪几行的点要闪(blink)
 fit() {
-  local n=${#sizes[@]} i need at=2 room hide used=0 gap=1 line rank
+  local n=${#sizes[@]} i need at=2 room hide used=0 line rank
   local -a keep
   blink=()
-  need=$((nm + (n > 0 ? n : 0)))   # 分隔线 1 行 + 账号之间空行 n-1 行
+  need=$((nm + (n > 0 ? 1 : 0)))   # 1 = 分隔线
   for ((i = 0; i < n; i++)); do keep[i]=${sizes[i]%/*}; need=$((need + keep[i])); done
-  if [ "$n" -gt 1 ] && [ $((need + (na > 0 ? 1 + na : 0))) -gt "$rows" ]; then gap=0; need=$((need - n + 1)); fi
   for ((i = n - 1; i >= 0 && need > rows; i--)); do need=$((need - keep[i] + ${sizes[i]#*/})); keep[i]=${sizes[i]#*/}; done
-  for ((i = n - 1; i >= 0 && need > rows; i--)); do need=$((need - keep[i] - (gap || i == 0 ? 1 : 0))); keep[i]=0; done
+  for ((i = n - 1; i >= 0 && need > rows; i--)); do need=$((need - keep[i] - (i == 0 ? 1 : 0))); keep[i]=0; done
   V=("${L[@]:2:nm < rows ? nm : rows}"); at=$((2 + nm))
   for ((i = 0; i < n; i++)); do
     if [ "${keep[i]}" -gt 0 ]; then
-      if [ "$used" = 0 ]; then V+=("${L[1]}额度"); used=1; elif [ "$gap" = 1 ]; then V+=("              "); fi
+      if [ "$used" = 0 ]; then V+=("${L[1]}额度${zone:+ $zone}"); used=1; fi
       V+=("${L[@]:at:keep[i]}")
     fi
     at=$((at + ${sizes[i]%/*}))
@@ -106,7 +105,7 @@ show_pane() {
   stty -echo 2>/dev/null
   printf '\033[?25l\033[?7l\033[2J'
   local last="" resized=1 rows=24 started=0 i body out head sum shown="" at nh nm na spec dot=●
-  local own="" foot="" title T=$'\033[38;2;127;132;156m' full=24 B=$'\033[38;2;88;91;112m' N=$'\033[0m' flat="──────────────"
+  local own="" foot="" zone="" title tag left right T=$'\033[38;2;127;132;156m' full=24 B=$'\033[38;2;88;91;112m' N=$'\033[0m' flat="──────────────"
   local -a L V sizes blink
   while :; do
     head=; [ -r "$RUN/frame" ] && read -r head < "$RUN/frame"
@@ -128,10 +127,10 @@ show_pane() {
     else
       mapfile -t L < "$RUN/frame"
       read -r at shown nh nm na spec <<< "${L[0]}"
-      # 开头那几行里只留自己的(会话名),嵌进上边框;clock 那行是现在几点,嵌进下边框
-      own=; foot=
+      # 开头那几行里只留自己的(会话名),嵌进上边框;clock 那行是现在几点,嵌进下边框;zone 那行是重置时刻的时区,写在「额度」后面
+      own=; foot=; zone=
       for ((i = 2; i < 2 + nh; i++)); do
-        case ${L[i]%% *} in clock) foot=${L[i]#* } ;; "${TMUX_PANE:-}") own=${L[i]#* } ;; esac
+        case ${L[i]%% *} in clock) foot=${L[i]#* } ;; zone) read -r _ zone <<< "${L[i]}" ;; "${TMUX_PANE:-}") own=${L[i]#* } ;; esac
       done
       L=("${L[@]:0:2}" "${L[@]:2+nh}")
       read -ra sizes <<< "$spec"; fit
@@ -144,8 +143,10 @@ show_pane() {
       for ((i = 0; i < rows; i++)); do
         out+=$'\033['"$((i + 2));1H"
         if [ "$i" -ge ${#V[@]} ]; then out+="$B│              │$N"
-        elif [ -n "${L[1]:-}" ] && [[ ${V[i]} == "${L[1]}"* ]]; then   # 分隔线后面跟着这一段的标题(两个字),居中嵌进线里
-          title=${V[i]#"${L[1]}"}; out+="$B├──── $T$title$B ────┤$N"
+        elif [ -n "${L[1]:-}" ] && [[ ${V[i]} == "${L[1]}"* ]]; then   # 分隔线后面跟着这一段的标题(两个汉字,后面可以带一小段英文数字),居中嵌进线里
+          title=${V[i]#"${L[1]}"}; tag=${title#* }; [ "$tag" = "$title" ] && tag= || tag=" $tag"
+          left=$(((8 - ${#tag}) / 2)); printf -v right '%*s' $((8 - ${#tag} - left)) ''; printf -v left '%*s' "$left" ''
+          out+="$B├${left// /─} $T$title$B ${right// /─}┤$N"
         else out+="$B│$N${V[i]}$B│$N"; fi
       done
       out+=$'\033['"$((rows + 2));1H$B╰${foot:-$flat}$B╯$N"

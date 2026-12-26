@@ -7,7 +7,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); I=sidebartest$$; O=sidebartest$$o
 TMP=$(mktemp -d)
 export QUOTA_SIDEBAR_STATE=$TMP/state QUOTA_SIDEBAR_RUN=$TMP/run TMUX_CLAUDE_DIR=$TMP/c TMUX_CODEX_STATE_DIR=$TMP/x TMUX_AGY_STATE_DIR=$TMP/a
 export TMUXLINE_SOCKET=$I TMUXLINE_STATE_DIR=$TMP/snap TMUXLINE_CLAUDE_SESSIONS=$TMP/none TMUXLINE_CLAUDE_CMD="echo R"
-export QUOTA_SIDEBAR_SESSIONS=$TMP/sessions
+export QUOTA_SIDEBAR_SESSIONS=$TMP/sessions QUOTA_SIDEBAR_LOCALTIME=/usr/share/zoneinfo/Etc/UTC
 unset TMUX TMUX_PANE QUOTA_SIDEBAR_TMUX
 export QUOTA_SIDEBAR_NO_MARKS=1   # 这里手工摆圆点,后台别按真实进程改掉;那部分在 test_dots.sh、test_collector.sh
 mkdir -p "$TMP/sessions"
@@ -47,12 +47,12 @@ chk "$(panes)" "w1:159 w2:159 " "默认不开"
 key() { $U send-keys -t o C-b "$1"; }
 key b; wait_for panes "w1:142 w1:16 w2:159 " "b 只开当前窗口"
 W1=$($T display -p -t A:w1 '#{window_id}'); box() { $T capture-pane -p $1 -t "$W1.2"; }; side() { box | sed 's/^[│├╭╰]//; s/[│┤╮╯]$//'; }
-wait_for "side | grep -c '^[•·∣]*[57][HD][•·∣]*\$'" 8 "侧栏里有画面"
+wait_for "side | grep -c '^[•·∣]*[57][hd][•·∣]*\$'" 8 "侧栏里有画面"
 up=$(bash "$ROOT/claude/tmux-uptime.sh"); first() { box | head -n1; }
 wait_for first "╭ A ─────── $up ╮" "标题嵌在上边框:会话名和开机多久"
-foot() { box | tail -n1; }; clock() { [ "$(foot)" = "╰────── $(TZ=Asia/Shanghai date +%H:%M) ─╯" ]; echo $?; }
-wait_for clock 0 "下边框在最底,右边是现在几点(按配置的时区)"
-chk "$(box | grep -c '^├──── 额度 ────┤$') $(box | grep -c '会话 ────┤$')" "1 0" "额度有标题;没有对话时不写会话标题"
+foot() { box | tail -n1; }; clock() { [ "$(foot)" = "╰── $(TZ=UTC date +%H:%M) UTC ─╯" ]; echo $?; }
+wait_for clock 0 "下边框在最底,右边是本机现在几点和时区(不看配置的时区)"
+chk "$(box | grep -c '^├─ 额度 UTC+8 ─┤$') $(box | grep -c '会话 ────┤$')" "1 0" "额度有标题,带重置时刻的时区;没有对话时不写会话标题"
 chk "$(box | sed '1d;$d' | grep -vc '^[│├].*[│┤]$')" 0 "左右边框每行都有"
 $T rename-session -t A "改名"; wait_for first "╭ 改名 ──── $up ╮" "会话改名跟着变"
 $T rename-session -t 改名 "名字特别长的会话abc"; wait_for first "╭ 名字特别  $up ╮" "会话名太长:截短,开机时长还在"
@@ -129,10 +129,13 @@ chk "$(api '[.accounts[].id] | join(" ")')" "claude codex codex2 agy" "接口:�
 chk "$(api '.accounts[0].limits[1] | [.id,.used_percent,.remaining_percent,.window_seconds] | map(tostring) | join(" ")')" "7d 85 15 604800" "接口:额度数字"
 chk "$(stat -c %a "$TMP/run/status.json" "$TMP/run/frame" | tr '\n' ' ')" "600 600 " "接口文件只有自己能读"
 blank() { side | sed '1d;$d' | sed '/^? /,$d' | grep -c '^ *$'; }
-chk "$(blank)" 3 "放得下:账号之间有空行"
-rulers() { side | grep -c '^[•·∣]*\(5H\|7D\|Fa\)[•·∣]*$'; }; R41=$(rulers)
-$U resize-window -t o -x 159 -y 31; wait_for "blank; side | grep -c '^? 2:w2'" "0
-1" "放不下:先去掉空行,对话还在"; chk "$(rulers)" "$R41" "去掉空行:标尺一条不少"
+chk "$(blank)" 0 "放得下:账号之间也不空行"
+rulers() { side | grep -c '^[•·∣]*\(5h\|7d\|Fa\)[•·∣]*$'; }; R41=$(rulers)
+H41=$(box | wc -l)
+short() { [ "$(box | wc -l)" -lt "$H41" ] && box | tail -n1 | grep -c '^╰.*╯$'; rulers; side | grep -c '^? 2:w2'; }   # 真的变矮、并且重画完了(下边框在最底)
+$U resize-window -t o -x 159 -y 31; wait_for short "1
+$R41
+1" "矮一点:标尺一条不少,对话还在"
 $U resize-window -t o -x 159 -y 24; wait_for "side | grep -c '^? 2:w2'" 0 "窗口矮:先不列对话"
 chk "$(side | grep -c ^󰋊) $(side | grep -c '^Claude\|^Codex\|^AGY')" "1 4" "窗口矮:服务器状态和四个账号都在"
 $U resize-window -t o -x 159 -y 12; wait_for "side | grep -c '^Claude\|^Codex\|^AGY'" 1 "更矮:从最后一个账号起去掉"

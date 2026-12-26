@@ -11,7 +11,7 @@
      quota-sidebar-collect.py --once       打印一幅就退出(测试用,不测延迟)
      quota-sidebar-collect.py --marks      只把圆点、时长、窗口名写一遍就退出(测试用)
      quota-sidebar-collect.py --json <运行目录>  打印一次接口内容就退出(没有侧栏开着时由 quota-sidebar status 调用)
-测试用环境变量:TMUX_CLAUDE_DIR、TMUX_CODEX_STATE_DIR、TMUX_AGY_STATE_DIR、TMUX_CLAUDE_NOW(与状态栏脚本同名同义)。
+测试用环境变量:TMUX_CLAUDE_DIR、TMUX_CODEX_STATE_DIR、TMUX_AGY_STATE_DIR、TMUX_CLAUDE_NOW(与状态栏脚本同名同义);QUOTA_SIDEBAR_LOCALTIME 换掉本机时区文件。
 """
 
 import collections
@@ -29,6 +29,7 @@ import time
 import traceback
 import unicodedata
 import zlib
+import zoneinfo
 
 HOME = os.path.expanduser("~")
 CLAUDE_DIR = os.environ.get("TMUX_CLAUDE_DIR") or f"{HOME}/.claude"
@@ -45,11 +46,11 @@ RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#585b70"   # LINE 与 quota-sidebar.sh 的边框同色
 DOT = "#585b70"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
-LONG = "#a68a4a"   # 看过但很久没回话,比没看过的黄暗一档
 BLUE = "#89b4fa"   # 在干活的点,与 quota-sidebar.sh 里闪的那个同色
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#cba6f7"   # AGY 用紫色,与底部一致;绿色只留给「正常」
 
 SIGNAL = "\U000f08bf\U000f08bc\U000f08bd\U000f08be"   # 信号塔:空、1 格、2 格、3 格
+LOCALTIME = os.environ.get("QUOTA_SIDEBAR_LOCALTIME") or "/etc/localtime"
 WORLD = {"CF": ("www.cloudflare.com", "/cdn-cgi/trace")}
 
 DEFAULTS = {
@@ -187,7 +188,7 @@ def accounts(conf, now):
         row = old + [None] * 6
     r = row or [0] + [None] * 10
     add("claude", conf["SIDEBAR_CLAUDE"], CLAUDE, row, [
-        limit("5h", "5H", *r[1:3], r[0], now, 5 * HOUR), limit("7d", "7D", *r[3:5], r[0], now, 7 * DAY),
+        limit("5h", "5h", *r[1:3], r[0], now, 5 * HOUR), limit("7d", "7d", *r[3:5], r[0], now, 7 * DAY),
         limit("7d_fable", "Fa", *r[5:7], r[0], now, 7 * DAY, number=False)])
 
     for id_, name, folder, home in (("codex", conf["SIDEBAR_CODEX"], CODEX_DIR, ".codex"),
@@ -199,17 +200,17 @@ def accounts(conf, now):
         h5 = r[1:3]
         if h5[0] is not None and h5 == r[3:5]:   # 老数据把 7 天误写成 5 小时,与状态栏同样处理
             h5 = [None, None]
-        add(id_, name, CODEX, row, [limit("5h", "5H", *h5, r[0], now, 5 * HOUR), limit("7d", "7D", *r[3:5], r[0], now, 7 * DAY)])
+        add(id_, name, CODEX, row, [limit("5h", "5h", *h5, r[0], now, 5 * HOUR), limit("7d", "7d", *r[3:5], r[0], now, 7 * DAY)])
 
     row = read_row(f"{AGY_DIR}/tmux-agy-usage.dat", 15)
     if row or os.path.exists(AGY_DIR):
         r = row or [0] + [None] * 14
-        # 三个周额度(3p / Ar / Gm)只画用过的;只有一个就标 7D,多个用名字区分,数字写用得最多的那个
-        weeks = [("7d_3p", "3P", r[3], r[4]), ("7d_ar", "Ar", r[5], r[6]), ("7d_gm", "Gm", r[7], r[8])]
+        # 三个周额度(3p / Ar / Gm)只画用过的;只有一个就标 7d,多个用名字区分,数字写用得最多的那个
+        weeks = [("7d_3p", "3p", r[3], r[4]), ("7d_ar", "Ar", r[5], r[6]), ("7d_gm", "Gm", r[7], r[8])]
         used = [w for w in weeks if w[2] and w[3] is not None]
         top = max(used, key=lambda w: (w[3] > now, w[2]), default=None)
-        add("agy", conf["SIDEBAR_AGY"], AGY, row, [limit("5h", "5H", *r[1:3], r[0], now, 5 * HOUR)] + [
-            limit(w[0], w[1] if len(used) > 1 else "7D", w[2], w[3], r[0], now, 7 * DAY, w is top, w in used) for w in weeks])
+        add("agy", conf["SIDEBAR_AGY"], AGY, row, [limit("5h", "5h", *r[1:3], r[0], now, 5 * HOUR)] + [
+            limit(w[0], w[1] if len(used) > 1 else "7d", w[2], w[3], r[0], now, 7 * DAY, w is top, w in used) for w in weeks])
     return out
 
 
@@ -219,13 +220,10 @@ def left_text(reset, now):
     return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60}m"
 
 
-def week_reset(reset, now):
-    """周额度:哪天几点重置,同底部状态栏,去掉「周」字和空格。"""
-    reset = (reset + 30) // 60 * 60   # 接口给的时刻会差一两秒,四舍五入到整分
-    at, today = time.localtime(reset), time.localtime(now)
-    days = datetime.date(*at[:3]).toordinal() - datetime.date(*today[:3]).toordinal()
-    day = "今" if days == 0 else "明" if days == 1 else "一二三四五六日"[at.tm_wday]
-    return day + time.strftime("%H:%M", at)
+def week_reset(reset):
+    """周额度:星期几几点重置,如 Su02:00。不超过 7 天,同一个星期几不会弄混。"""
+    at = time.localtime((reset + 30) // 60 * 60)   # 接口给的时刻会差一两秒,四舍五入到整分
+    return ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")[at.tm_wday] + time.strftime("%H:%M", at)
 
 
 def label_at(size, full, here):
@@ -240,14 +238,16 @@ def label_at(size, full, here):
 
 def track(x, now, color, stale):
     """标尺,铺满一行:粗点 = 已用,细点 = 没用,短竖线 = 现在,字母 = 哪种限额。
-    周限额一天两个点,竖线右边有几个就还剩几个半天。"""
+    周限额一天两个点,竖线右边有几个就还剩几个半天。
+    竖线正好落在最后一个粗点上 = 用得和时间一样快,竖线用粗点的颜色。"""
     if x.reset is not None and x.reset <= now:
         return c(DOT, "\u00b7" * (W - len(x.label))) + c(DIM, x.label)
     here = None if x.reset is None else max(0, min(W - 1, (x.span - x.reset + now) * W // x.span))
     cells = [c(DIM if stale else color, "\u2022") if (i + 0.5) * 100 / W <= x.used else c(DOT, "\u00b7") for i in range(W)]
-    at = label_at(len(x.label), sum((i + 0.5) * 100 / W <= x.used for i in range(W)), here)
+    full = sum((i + 0.5) * 100 / W <= x.used for i in range(W))
+    at = label_at(len(x.label), full, here)
     if here is not None:
-        cells[here] = c(MUTED if stale else TEXT, "\u2223")
+        cells[here] = c(MUTED if stale else color if here == full - 1 else TEXT, "\u2223")
     cells[at:at + len(x.label)] = [c(MUTED, x.label)]
     return "".join(cells)
 
@@ -263,7 +263,7 @@ def quota_line(x, now, color, stale, conf):
     if x.reset is None:
         when = "-" if x.fresh else "--"   # - 还没开始计时;-- 不知道
     else:
-        when = week_reset(x.reset, now) if x.span > DAY else left_text(x.reset, now)
+        when = week_reset(x.reset) if x.span > DAY else left_text(x.reset, now)
     return ends(used_text(x.used, color, stale, conf), c(DIM if stale else MUTED, when))
 
 
@@ -472,7 +472,6 @@ PANE_FORMAT = "P|" + "|".join(("#{window_id}", "#{session_id}", "#{window_index}
 Window = collections.namedtuple("Window", "label name session index")
 # state:working 在干活 / background 说完了、后台命令或子代理还在跑 / asking 在问你 / approval 等你批准 / your_turn 说完了轮到你 / unknown
 Talk = collections.namedtuple("Talk", "agent id window pane state since seen subagents mark title cwd asked renamed", defaults=[True, None])   # asked=False:刚打开,还没提过问;renamed:标题是人用 /rename 起的,什么时候;自动起的为 None
-SEEN_LONG = 7200   # 看过却这么久没回话,灰点换暗黄
 SHELL_WAIT = 600   # 说完后后台命令挂满这么久还没停,就当作轮到你(常驻命令一直不会停)
 
 
@@ -643,7 +642,7 @@ class Attention:
             (level, at, dot), (label, name) = best[wid], table[wid][:2]
             age, mark = ago(int(now - at)).rstrip("前"), marks[wid]
             name = cut(name, W - 4 - width(label) - width(age) - width(mark))
-            color = LONG if level == 4 and now - at >= SEEN_LONG else (RED, YELLOW, BLUE, BLUE, DIM)[level]
+            color = (RED, YELLOW, BLUE, BLUE, DIM)[level]
             out.append(ends(c(color, dot) + " " + c(MUTED, label + ":") + c(TEXT, name) + (c(AGY, mark) if mark else ""),
                             c(DIM, age)))
             ranks.append(f"{rank[wid]}{'b' if level == 2 else ''}")
@@ -897,15 +896,38 @@ def head_line(name, up):
     return left + c(LINE, "─" * (W - width(left) - width(right))) + right
 
 
+def zone_text(offset):
+    """时差写成 UTC、UTC+8;带分钟的太长,省掉 UTC,如 +5:30。不用 CST 这类缩写:好几个时区都叫 CST。"""
+    minutes = round(offset / 60)
+    if not minutes:
+        return "UTC"
+    hours, rest = divmod(abs(minutes), 60)
+    text = ("+" if minutes > 0 else "-") + str(hours)
+    return f"{text}:{rest:02d}" if rest else "UTC" + text
+
+
+def local_clock(now):
+    """这台机器自己的时间和时区,不受 TIMEZONE 影响。"""
+    try:
+        with open(LOCALTIME, "rb") as f:
+            zone = zoneinfo.ZoneInfo.from_file(f)
+    except (OSError, ValueError):
+        zone = datetime.timezone.utc
+    at = datetime.datetime.fromtimestamp(now, zone)
+    return f"{at:%H:%M} {zone_text(at.utcoffset().total_seconds())}"
+
+
 def foot_line(now):
-    """嵌在下边框右边的时间,和左上角会话名同样的底色。"""
-    return c(LINE, "─" * (W - 8)) + "\033[1;48;2;69;71;90m" + c(TEXT, time.strftime(" %H:%M ", time.localtime(now))) + c(LINE, "─")
+    """嵌在下边框右边的本机时间,和左上角会话名同样的底色。"""
+    text = f" {local_clock(now)} "
+    tail = "─" if width(text) < W else ""
+    return c(LINE, "─" * (W - width(text + tail))) + "\033[1;48;2;69;71;90m" + c(TEXT, text) + c(LINE, tail)
 
 
 def frame_text(now, heads, machine, blocks, todo, ranks):
     """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、对话几行、每个账号「全部行数/去掉标尺后行数」;
-    第二行:分隔线;然后四段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行,「clock」那行是下边框里的时间,都要;对话每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
-    heads = [f"{pane} {pad(line)}" for pane, line in sorted({**heads, "clock": foot_line(now)}.items())]
+    第二行:分隔线;然后四段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行,「clock」那行是下边框里的时间,「zone」那行是重置时刻用的时区,都要;对话每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
+    heads = [f"{pane} {pad(line)}" for pane, line in sorted({**heads, "clock": foot_line(now), "zone": zone_text(time.localtime(now).tm_gmtoff)}.items())]
     todo = [f"{rank} {pad(line)}" for rank, line in zip(ranks, todo)]
     sizes = [len(heads), len(machine), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
     sizes = " ".join(str(x) for x in sizes)
@@ -956,7 +978,7 @@ def once(folder):
         return
     todo, _ = Attention.lines(table, talks, now)
     sep = [c(LINE, "─" * W)]
-    quota = sum(([""] + b for b in quota_blocks(conf, people, now)), [])[1:]
+    quota = sum(quota_blocks(conf, people, now), [])
     print("\n".join(pad(x) for x in machine.lines(conf) + sep + quota + (sep + todo if todo else [])))
 
 
