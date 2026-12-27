@@ -16,10 +16,12 @@
 
 import collections
 import fcntl
+import glob
 import http.client
 import os
 import json
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -111,7 +113,7 @@ def ends(left, right=""):
 
 
 def cut(text, room):
-    while width(text) > room:
+    while text and width(text) > room:
         text = text[:-1]
     return text
 
@@ -480,8 +482,29 @@ PANE_FORMAT = "P|" + "|".join(("#{window_id}", "#{session_id}", "#{window_index}
                                "#{s/[|]/ /:session_name}", "#{window_name}"))   # 与 Pane 逐项对应;名字放最后,里面可以有 |
 Window = collections.namedtuple("Window", "label name session index")
 # state:working 在干活 / background 说完了、后台命令或子代理还在跑 / asking 在问你 / approval 等你批准 / your_turn 说完了轮到你 / unknown
-Talk = collections.namedtuple("Talk", "agent id window pane state since seen subagents mark title cwd asked renamed", defaults=[True, None])   # asked=False:刚打开,还没提过问;renamed:标题是人用 /rename 起的,什么时候;自动起的为 None
-SHELL_WAIT = 600   # 说完后后台命令挂满这么久还没停,就当作轮到你(常驻命令一直不会停)
+Talk = collections.namedtuple("Talk", "agent id window pane state since seen subagents mark title cwd asked renamed shells", defaults=[True, None, 0])   # asked=False:刚打开,还没提过问;renamed:标题是人用 /rename 起的,什么时候;自动起的为 None;shells:说完后还有几条后台命令在跑
+SHELL_WAIT = 600   # 后台命令自己跑满这么久还没停就算常驻的(监听之类一直不会停),不再等它,当作轮到你
+UPTIME = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)   # 开机时刻
+
+
+def shells(pid):
+    """这个 Claude 还在跑的后台命令各是什么时候启动的。只在它说完后问:在干活时前台命令长得一样。
+    认法:它的子进程里,输出写进 …/tasks/<编号>.output 的。认不出(Claude 改了写法)就是空的。"""
+    out = []
+    for task in glob.glob(f"/proc/{pid}/task/*/children"):
+        try:
+            with open(task, encoding="ascii") as f:
+                kids = f.read().split()
+        except OSError:
+            continue
+        for kid in kids:
+            try:
+                if re.search(r"/tasks/[^/]+\.output$", os.readlink(f"/proc/{kid}/fd/1")):
+                    with open(f"/proc/{kid}/stat", encoding="utf-8", errors="replace") as f:
+                        out.append(UPTIME + int(f.read().rpartition(")")[2].split()[19]) / os.sysconf("SC_CLK_TCK"))
+            except (OSError, ValueError, IndexError):
+                continue
+    return out
 
 
 class Attention:
@@ -560,7 +583,7 @@ class Attention:
         return table, subs, looking
 
     def sessions(self):
-        """每份读得懂的会话记录:(会话号, 分屏, 状态, 在等什么, 从何时起, 提问过没有, 标题, 目录, 人改标题的时刻)。格式不对的跳过,只计数。"""
+        """每份读得懂的会话记录:(会话号, 分屏, 状态, 在等什么, 从何时起, 提问过没有, 标题, 目录, 人改标题的时刻, 进程号)。格式不对的跳过,只计数。"""
         self.files = self.parsed = 0
         try:
             names = [x for x in os.listdir(SESSIONS) if re.fullmatch(r"[0-9]+\.json", x)]
@@ -587,7 +610,7 @@ class Attention:
                     continue
                 row = (sid, pane, status, why, at, bool(d.get("promptedAt")),
                        printable(str(d.get("name") or "")), printable(str(d.get("cwd") or "")),
-                       float(d.get("nameSince") or 0) / 1000 if d.get("nameSource") == "user" else None)
+                       float(d.get("nameSince") or 0) / 1000 if d.get("nameSource") == "user" else None, int(name[:-5]))
             except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
                 continue
             self.parsed += 1
@@ -598,7 +621,7 @@ class Attention:
         self.ok = False
         table, subs, looking = self.windows()
         talks, alive, changed = [], set(), False
-        for sid, pane, status, why, at, asked, title, cwd, renamed in self.sessions():
+        for sid, pane, status, why, at, asked, title, cwd, renamed, pid in self.sessions():
             alive.add(sid)
             row = self.panes.get(pane)   # 用分屏现在所在的窗口;记录里的是启动时的,分屏搬走后就不对了
             if row is None or row.window not in table:
@@ -607,17 +630,18 @@ class Attention:
             if wid in looking:
                 changed |= self.seen.get(sid, 0) < at
                 self.seen[sid] = now
+            back = shells(pid) if status == "shell" else []
             if status == "waiting":
                 state = "approval" if re.search("permission|sandbox|worker", why) else "asking"
             elif status == "busy":
                 state = "working"
-            elif status == "idle" and pane in subs or status == "shell" and (pane in subs or now - at < SHELL_WAIT):
+            elif status == "idle" and pane in subs or status == "shell" and (pane in subs or now - max(back, default=at) < SHELL_WAIT):
                 state = "background"
             else:
                 state = "your_turn" if status in ("idle", "shell") else "unknown"
             seen = not asked or at <= self.seen.get(sid, 0)
             talks.append(Talk("claude", sid, wid, pane, state, at, seen, len(row.subs.split()),
-                              subs.get(pane, ""), title, cwd, asked, renamed))
+                              subs.get(pane, ""), title, cwd, asked, renamed, len(back)))
         if self.parsed == self.files and set(self.seen) - alive:
             self.seen, changed = {k: v for k, v in self.seen.items() if k in alive}, True
         if changed:
@@ -635,11 +659,12 @@ class Attention:
         """侧栏上的对话,给两种画法:(每个对话一行, 精简成编号的几行),都按窗口编号排。只画 Claude;一个窗口里有几个对话就写最要紧的那个。
         每行是 (哪几格要闪, 内容)。颜色:红 卡住,黄 没看过,灰 看过,蓝 在干活、后台还在跑。
         要闪的写成 列:亮时:暗时,几处用逗号隔开,没有就是 -;列从边框算起,第一格是 2。"""
-        best, marks = {}, {}
+        best, marks, backs = {}, {}, {}
         for x in talks:
             if x.agent != "claude" or x.state == "unknown" or x.state == "your_turn" and not x.asked:
                 continue
             marks[x.window] = marks.get(x.window) or x.mark
+            backs[x.window] = backs.get(x.window, 0) + x.shells
             level = {"asking": 0, "approval": 0, "working": 2, "background": 3}.get(x.state, 4 if x.seen else 1)
             if x.state == "your_turn" and now - x.since < 5:
                 level = 2   # 刚停下先当还在干活,接着又动起来时点不来回变
@@ -649,9 +674,13 @@ class Attention:
         for wid in sorted(best, key=order.index):
             (level, at, dot), (label, name) = best[wid], table[wid][:2]
             age, mark = ago(int(now - at)).rstrip("前"), marks[wid]
-            name = cut(name, W - 4 - width(label) - width(age) - width(mark))
+            back = "" if not backs[wid] else chr(0x2080 + backs[wid]) if backs[wid] < 10 else "\u2089\u208a"   # 右下角:几条后台命令
+            room = W - 4 - width(label) - width(age) - width(mark)
+            if room - width(back) < 1:   # 实在没地方:先舍右下角的
+                back = ""
+            name = cut(name, room - width(back))
             color = (RED, YELLOW, BLUE, BLUE, DIM)[level]
-            line = ends(c(color, dot) + " " + c(MUTED, label + ":") + c(TEXT, name) + (c(AGY, mark) if mark else ""), c(DIM, age))
+            line = ends(c(color, dot) + " " + c(MUTED, label + ":") + c(TEXT, name) + (c(AGY, mark) if mark else "") + (c(BLUE, back) if back else ""), c(DIM, age))
             out.append((f"2:{c(BLUE, dot)}:{c(BLUE, chr(0x25cb))}" if level == 2 else "-", line))
             on, off = badge(label)
             cells.append((width(on), c(color, on), c(color if on != off else FAINT, off) if level == 2 else None))
@@ -872,7 +901,7 @@ def report(conf, machine, people, attention, table, talks, now):
         windows.append({"agent": x.agent, "state": x.state, "needs_you": x.state in ("asking", "approval") or x.state == "your_turn" and x.asked,
                         "blocked": x.state in ("asking", "approval"), "seen": x.seen, "asked": x.asked,
                         "since": None if x.since is None else int(x.since),
-                        "seconds": None if x.since is None else max(0, int(now - x.since)), "subagents": x.subagents,
+                        "seconds": None if x.since is None else max(0, int(now - x.since)), "subagents": x.subagents, "background_commands": x.shells,
                         "label": w.label, "tmux_session": w.session, "window_index": w.index, "window_name": w.name,
                         "window_id": x.window, "pane_id": x.pane, "session_id": x.id, "title": x.title, "cwd": x.cwd})
     return {"schema": 1, "generated_at": now, "accounts": rows_of, "windows": windows if attention.ok else None,
@@ -1010,6 +1039,13 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return   # 已经有一份在跑
+
+    def stop(*_):
+        """被结束时把画面文件带走:侧栏马上起新的,不用等旧画面过期(20 秒)。"""
+        if os.path.exists(f"{folder}/frame"):
+            os.unlink(f"{folder}/frame")
+        os._exit(0)
+    signal.signal(signal.SIGTERM, stop)
     readers = open(f"{folder}/readers", "a")
     machine, attention = Machine(), Attention(folder)
     marks = None if os.environ.get("QUOTA_SIDEBAR_NO_MARKS") else Marks(attention)   # 测试用:不动圆点和窗口名

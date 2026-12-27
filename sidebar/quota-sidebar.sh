@@ -135,7 +135,7 @@ show_pane() {
     else head=; fi
     [ "$resized" = 1 ] && { resized=0; read -r rows _ < <(stty size 2>/dev/null); [[ ${rows:-} =~ ^[1-9][0-9]*$ ]] || rows=24; full=$rows; rows=$((full > 1 ? full - 1 : 1)); }
     if [ -z "$head" ]; then
-      if [ $((EPOCHSECONDS - started)) -ge 10 ]; then
+      if [ $((EPOCHSECONDS - started)) -ge 2 ]; then
         started=$EPOCHSECONDS
         start_collector
       fi
@@ -209,7 +209,7 @@ case ${1:-} in
     jq -er --arg w "${2:-}" "$JQ"' .claude_sessions as $n | .windows as $all
       | ($all | map(select(if $w == "" then .needs_you elif $w == "all" then true else .label == $w end))) as $some
       | if ($some | length) == 0 and $w != "" and $w != "all" then empty else
-        ($some[] | "\(.label) \(if .state == "your_turn" and (.asked|not) then "new" else .state end)\(if .state == "your_turn" and .asked and .seen == false then " 没看过" else "" end) \(.seconds|t) \(.pane_id)\(if .agent == "claude" then "" else " \(.agent)" end)\(if .subagents > 0 then " 子代理\(.subagents)" else "" end) \(.window_name)"
+        ($some[] | "\(.label) \(if .state == "your_turn" and (.asked|not) then "new" else .state end)\(if .state == "your_turn" and .asked and .seen == false then " 没看过" else "" end) \(.seconds|t) \(.pane_id)\(if .agent == "claude" then "" else " \(.agent)" end)\(if .subagents > 0 then " 子代理\(.subagents)" else "" end)\(if (.background_commands // 0) > 0 then " 后台命令\(.background_commands)" else "" end) \(.window_name)"
           + (if $w != "" and $w != "all" then "\n标题: \(.title)\n目录: \(.cwd)\n会话: \(.session_id // "?")" else "" end)),
         (if $w == "" then "共\($all|length)个: 等人\($all|map(select(.needs_you))|length) 在干活\($all|map(select(.state == "working"))|length) 后台\($all|map(select(.state == "background"))|length)" else empty end),
         (if $n.parsed < $n.files then "注意: 有\($n.files - $n.parsed)个对话没读懂,没列出来" else empty end) end' <<< "$j"

@@ -55,7 +55,8 @@ NOW=$(date +%s); rec x user 1; $T rename-window -t "$WIN" w; $U new-session -d -
 wait_for running 1 "有人连着:状态栏把后台拉起来"
 wait_for "$U capture-pane -p -t o | tail -n1 | grep -c '● 1m'" 1 "没开侧栏:底部圆点和时长照常"
 chk "$($U capture-pane -p -t o | tail -n1 | grep -c '○')" 0 "底部的点不闪"
-pkill -f "quota-sidebar-collect.py $W/run"; sleep 0.3; touch -d '1 min ago' "$W/run/frame"; sed -i '1s/^[0-9]*/1/' "$W/run/frame"; wait_for running 1 "后台被杀:自己回来"
+pkill -f "quota-sidebar-collect.py $W/run"; wait_for "ls $W/run/frame | wc -l; running" "1
+1" "后台被结束:旧画面带走,几秒内自己回来" 50
 $U kill-server; wait_for running 0 "人走了、没开侧栏:后台停" 120
 chk "$(ls "$W/run" | grep -c 'frame\|idle')" 0 "停下时不留旧画面"
 SP=$($T split-window -d -h -l 16 -P -F '#{pane_id}' "bash $ROOT/sidebar/quota-sidebar.sh pane"); $T set -p -t "$SP" @quota_sidebar_pane 1
