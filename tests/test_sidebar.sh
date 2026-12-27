@@ -47,7 +47,7 @@ chk "$(panes)" "w1:159 w2:159 " "默认不开"
 key() { $U send-keys -t o C-b "$1"; }
 key b; wait_for panes "w1:142 w1:16 w2:159 " "b 只开当前窗口"
 W1=$($T display -p -t A:w1 '#{window_id}'); box() { $T capture-pane -p $1 -t "$W1.2"; }; side() { box | sed 's/^[│├╭╰]//; s/[│┤╮╯]$//'; }
-wait_for "side | grep -c '^[•·∣]*[57][hd][•·∣]*\$'" 8 "侧栏里有画面"
+wait_for "side | grep -c '^[•·∣f]\{14\}\$'" 8 "侧栏里有画面"
 up=$(bash "$ROOT/claude/tmux-uptime.sh"); first() { box | head -n1; }
 wait_for first "╭ A ─────── $up ╮" "标题嵌在上边框:会话名和开机多久"
 foot() { box | tail -n1; }; clock() { [ "$(foot)" = "╰── $(TZ=UTC date +%H:%M) UTC ─╯" ]; echo $?; }
@@ -127,7 +127,7 @@ chk "$(api '.accounts[0].limits[1] | [.id,.used_percent,.remaining_percent,.wind
 chk "$(stat -c %a "$TMP/run/status.json" "$TMP/run/frame" | tr '\n' ' ')" "600 600 " "接口文件只有自己能读"
 blank() { side | sed '1d;$d' | sed '/^? /,$d' | grep -c '^ *$'; }
 chk "$(blank)" 0 "放得下:账号之间也不空行"
-rulers() { side | grep -c '^[•·∣]*\(5h\|7d\|Fa\)[•·∣]*$'; }; R41=$(rulers)
+rulers() { side | grep -c '^[•·∣f]\{14\}$'; }; R41=$(rulers)
 H41=$(box | wc -l)
 short() { [ "$(box | wc -l)" -lt "$H41" ] && box | tail -n1 | grep -c '^╰.*╯$'; rulers; side | grep -c '^? 2:w2'; }   # 真的变矮、并且重画完了(下边框在最底)
 $U resize-window -t o -x 159 -y 31; wait_for short "1

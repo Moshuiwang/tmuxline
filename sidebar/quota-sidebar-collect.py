@@ -157,19 +157,19 @@ def read_row(path, columns):
     return row + [None] * (columns - len(row))
 
 
-# 一条限额:id 给接口用;label 标尺开头的字;used 已用%;reset 重置时刻;span 窗口长度;number 单独写一行数字;show 侧栏上画不画。
+# 一条限额:id 给接口用;used 已用%;reset 重置时刻;span 窗口长度;number 单独写一行数字;show 侧栏上画不画;mark 标尺上「现在」那条竖线用什么字。
 # 账号有几条限额就给几条,加一种限额只要在 accounts 里多给一条。
-Limit = collections.namedtuple("Limit", "id label used reset span number show fresh", defaults=[False])   # fresh = 还没开始计时
+Limit = collections.namedtuple("Limit", "id used reset span number show fresh mark", defaults=[False, "\u2223"])   # fresh = 还没开始计时
 Account = collections.namedtuple("Account", "id name color ts limits")   # ts 为 None 表示没数据
 
 
-def limit(id_, label, used, reset, ts, now, span, number=True, show=True):
+def limit(id_, used, reset, ts, now, span, number=True, show=True, mark="\u2223"):
     # 没用过的额度没有真的在倒计时:接口每次都答「查询那一刻 + 整个周期」
     if used == 0 and reset is not None and ts and abs(reset - ts - span) <= 120:
-        return Limit(id_, label, used, None, span, number, show, True)
+        return Limit(id_, used, None, span, number, show, True, mark)
     if reset is not None and reset - now > 8 * DAY:   # 离谱的时刻当作缺失
         reset = None
-    return Limit(id_, label, used, reset, span, number, show)
+    return Limit(id_, used, reset, span, number, show, False, mark)
 
 
 def accounts(conf, now):
@@ -188,8 +188,8 @@ def accounts(conf, now):
         row = old + [None] * 6
     r = row or [0] + [None] * 10
     add("claude", conf["SIDEBAR_CLAUDE"], CLAUDE, row, [
-        limit("5h", "5h", *r[1:3], r[0], now, 5 * HOUR), limit("7d", "7d", *r[3:5], r[0], now, 7 * DAY),
-        limit("7d_fable", "Fa", *r[5:7], r[0], now, 7 * DAY, number=False)])
+        limit("5h", *r[1:3], r[0], now, 5 * HOUR), limit("7d", *r[3:5], r[0], now, 7 * DAY),
+        limit("7d_fable", *r[5:7], r[0], now, 7 * DAY, number=False, mark="f")])
 
     for id_, name, folder, home in (("codex", conf["SIDEBAR_CODEX"], CODEX_DIR, ".codex"),
                                     ("codex2", conf["SIDEBAR_CODEX2"], CODEX_DIR + "-2", ".codex-2")):
@@ -200,17 +200,16 @@ def accounts(conf, now):
         h5 = r[1:3]
         if h5[0] is not None and h5 == r[3:5]:   # 老数据把 7 天误写成 5 小时,与状态栏同样处理
             h5 = [None, None]
-        add(id_, name, CODEX, row, [limit("5h", "5h", *h5, r[0], now, 5 * HOUR), limit("7d", "7d", *r[3:5], r[0], now, 7 * DAY)])
+        add(id_, name, CODEX, row, [limit("5h", *h5, r[0], now, 5 * HOUR), limit("7d", *r[3:5], r[0], now, 7 * DAY)])
 
     row = read_row(f"{AGY_DIR}/tmux-agy-usage.dat", 15)
     if row or os.path.exists(AGY_DIR):
         r = row or [0] + [None] * 14
-        # 三个周额度(3p / Ar / Gm)只画用过的;只有一个就标 7d,多个用名字区分,数字写用得最多的那个
-        weeks = [("7d_3p", "3p", r[3], r[4]), ("7d_ar", "Ar", r[5], r[6]), ("7d_gm", "Gm", r[7], r[8])]
-        used = [w for w in weeks if w[2] and w[3] is not None]
-        top = max(used, key=lambda w: (w[3] > now, w[2]), default=None)
-        add("agy", conf["SIDEBAR_AGY"], AGY, row, [limit("5h", "5h", *r[1:3], r[0], now, 5 * HOUR)] + [
-            limit(w[0], w[1] if len(used) > 1 else "7d", w[2], w[3], r[0], now, 7 * DAY, w is top, w in used) for w in weeks])
+        # 侧栏只画主额度:Gm;还单独给 Ar 的老账号,两个里取用得多的。3p(Claude 和 GPT)是另算的,侧栏不画,接口照给
+        weeks = [("7d_3p", r[3], r[4]), ("7d_ar", r[5], r[6]), ("7d_gm", r[7], r[8])]
+        main = max((w for w in weeks[1:] if w[1] is not None), key=lambda w: ((w[2] or 0) > now, w[1]), default=None)
+        add("agy", conf["SIDEBAR_AGY"], AGY, row, [limit("5h", *r[1:3], r[0], now, 5 * HOUR)] + [
+            limit(*w, r[0], now, 7 * DAY, show=w is main) for w in weeks])
     return out
 
 
@@ -229,29 +228,17 @@ def reset_text(reset):
     return f"{time.strftime('%m-%d %H:%M', at)} {zone_text(at.tm_gmtoff)}"
 
 
-def label_at(size, full, here):
-    """标尺上限额名字从第几格开始写。默认最右;盖住有意义的格子就往左挪到第一处放得下的地方,并和右边隔一个点。
-    有意义的格子:最右的粗点、最左的细点、「现在」那条竖线。"""
-    busy = {full - 1, full, here}
-    free = [p for p in range(W - size + 1) if not busy & set(range(p, p + size))]
-    if W - size in free:
-        return W - size
-    return max([p for p in free if p + size not in busy] or free)
-
-
 def track(x, now, color, stale):
-    """标尺,铺满一行:粗点 = 已用,细点 = 没用,短竖线 = 现在,字母 = 哪种限额。
+    """标尺,铺满一行:粗点 = 已用,细点 = 没用,短竖线 = 现在。顺序固定 5 小时、7 天、Fable,不写名字;Fable 的竖线写成 f。
     周限额一天两个点,竖线右边有几个就还剩几个半天。
     竖线正好落在最后一个粗点上 = 用得和时间一样快,竖线用粗点的颜色。"""
     if x.reset is not None and x.reset <= now:
-        return c(DOT, "\u00b7" * (W - len(x.label))) + c(DIM, x.label)
+        return c(DOT, "\u00b7" * W)
     here = None if x.reset is None else max(0, min(W - 1, (x.span - x.reset + now) * W // x.span))
     cells = [c(DIM if stale else color, "\u2022") if (i + 0.5) * 100 / W <= x.used else c(DOT, "\u00b7") for i in range(W)]
     full = sum((i + 0.5) * 100 / W <= x.used for i in range(W))
-    at = label_at(len(x.label), full, here)
     if here is not None:
-        cells[here] = c(MUTED if stale else color if here == full - 1 else TEXT, "\u2223")
-    cells[at:at + len(x.label)] = [c(MUTED, x.label)]
+        cells[here] = c(MUTED if stale else color if here == full - 1 else TEXT, x.mark)
     return "".join(cells)
 
 

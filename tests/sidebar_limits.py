@@ -69,21 +69,18 @@ for zone, want in (("Etc/UTC", "10:54 UTC"), ("Asia/Shanghai", "18:54 UTC+8"), (
     if clean(q.foot_line(NOW)).strip("─ ") != want:
         bad.append(("本机时间", clean(q.foot_line(NOW)), want))
 
-# 标尺上的字母:任何用量、任何时刻都不盖住最右的粗点、最左的细点和竖线;最右没意义就在最右,要挪就和右边隔一个点(放得下的话)
-for used, here in itertools.product(range(101), [None, *range(W)]):
+# 标尺:任何用量、任何时刻,14 格都是进度,没有别的字;Fable 的竖线写成 f
+for used, here, mark in itertools.product(range(101), [None, *range(W)], "\u2223f"):
     reset = None if here is None else NOW + 7 * 86400 - (here * 7 * 86400 // W + 60)
-    line = clean(q.track(q.Limit("7d", "7d", used, reset, 7 * 86400, True, True), NOW, q.CLAUDE, False))
-    full, at = sum((i + 0.5) * 100 / W <= used for i in range(W)), line.find("7d")
-    busy = {full - 1, full, here} & set(range(W))
-    want = "".join("\u2223" if i == here else "\u2022" if i < full else "\u00b7" for i in range(W))
-    ok = at >= 0 and all(line[i] == want[i] for i in range(W) if i not in (at, at + 1)) and not busy & {at, at + 1}
-    if not ok or not busy & {W - 1, W - 2} and at != W - 2 or at != W - 2 and at + 2 in busy and any(not busy & {p, p + 1, p + 2} for p in range(W - 2)):
-        bad.append((f"字母位置 用{used} 竖线{here}", line, at))
+    line = clean(q.track(q.Limit("7d", used, reset, 7 * 86400, True, True, False, mark), NOW, q.CLAUDE, False))
+    full = sum((i + 0.5) * 100 / W <= used for i in range(W))
+    if line != "".join(mark if i == here else "\u2022" if i < full else "\u00b7" for i in range(W)):
+        bad.append((f"标尺 用{used} 竖线{here}", line, mark))
 
 # 竖线的颜色:只有正好落在最后一个粗点上才跟粗点同色;旧数一律灰
 for used, here, stale, want in ((50, 6, False, q.CLAUDE), (50, 5, False, q.TEXT), (50, 7, False, q.TEXT), (4, 0, False, q.CLAUDE), (0, 0, False, q.TEXT),
                                 (100, 13, False, q.CLAUDE), (50, 6, True, q.MUTED)):
-    line = q.track(q.Limit("7d", "7d", used, NOW + 7 * 86400 - (here * 7 * 86400 // W + 60), 7 * 86400, True, True), NOW, q.CLAUDE, stale)
+    line = q.track(q.Limit("7d", used, NOW + 7 * 86400 - (here * 7 * 86400 // W + 60), 7 * 86400, True, True), NOW, q.CLAUDE, stale)
     if q.c(want, "\u2223") not in line:
         bad.append((f"竖线颜色 用{used} 竖线{here} 旧{stale}", clean(line), want))
 
@@ -118,7 +115,7 @@ if looking != {"@1"} or table["@1"].name != "a|b" or subs != {"%2": "\u00b2"}:
 for n, left, right in itertools.product((0, 1, 4, 5, 8, 13, 14, 15, 40), ("x", "长"), ("", "Plus", "Standard", "Enterprise", "企业版超长套餐名")):
     for stale, limits in itertools.product((0, 86000), range(7)):
         row = [q.Account("a", (left * n + " " + right).strip(), q.CLAUDE, NOW - stale,
-                [q.Limit("x", ("5h", "7d", "Fa", "Ar", "Gm", "3p")[i], 100, NOW + 6 * 86400, 7 * 86400, True, True) for i in range(limits)])]
+                [q.Limit("x", 100, NOW + 6 * 86400, 7 * 86400, True, True) for i in range(limits)])]
         blocks = q.quota_blocks(q.load_conf(), row * 8, NOW)
         if len(blocks) != 8 or any(len(b) != 1 + 2 * limits for b in blocks) or n and clean(blocks[0][0])[0] not in left + right:
             bad.append((f"账号 {n}{left} {right}", clean(blocks[0][0]), len(blocks[0])))

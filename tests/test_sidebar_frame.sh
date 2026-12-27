@@ -16,17 +16,20 @@ data() {
   echo "$NOW 41 1798122960 0 - - - 30 1798460244 - - - - 273 0" > "$TMP/a/tmux-agy-usage.dat"
 }
 data; out=$(once)
-chk "$(grep -c "^[•·∣]*\(5h\|7d\|Fa\)[•·∣]*$" <<< "$out")" 9 "四个账号的标尺都有,Claude 多一条 F"
+chk "$(grep -c "^[•·∣f]\{14\}$" <<< "$out")" 9 "四个账号的标尺都有,Claude 多一条 Fable"
 chk "$(grep -c "预计\|→" <<< "$out")" 0 "不显示预计"
 chk "$(python3 -c '
 import sys,unicodedata
 print({sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l) for l in sys.stdin.read().splitlines()})' <<< "$out")" "{14}" "每行正好 14 格"
-chk "$(grep '^[•·∣]*\(5h\|7d\|Fa\)[•·∣]*$' <<< "$out" | tr '\n' ' ')" "••••······5h·∣ ••••••7d•∣••·· •••••••··∣··Fa ••••·····∣··5h •∣··········7d ············5h ••••·····∣··7d •••∣••······5h ••••·∣······7d " "标尺:字母是限额种类,粗点是已用,竖线是现在"
+chk "$(grep '^[•·∣f]\{14\}$' <<< "$out" | tr '\n' ' ')" "••••·········∣ •••••••••∣••·· •••••••··f···· ••••·····∣···· •∣············ ·············· ••••·····∣···· •••∣••········ ••••·∣········ " "标尺:粗点是已用,竖线是现在,Fable 的竖线是 f,不写别的字"
 chk "$(grep -c "0%  *-$" <<< "$out")" 1 "没用过的额度还没开始计时:写 -"
-# 限额有几条画几条:没有 5 小时的不画,AGY 有两种周额度就画两条
+# 限额有几条画几条:没有 5 小时的不画;AGY 只画主额度,3p 用得再多也不画,接口照给
 echo "$NOW - - 15 1798652582 - -" > "$TMP/x/tmux-codex-usage.dat"
 echo "$NOW - - 60 1798460244 - - 30 1798460244 - - - - - -" > "$TMP/a/tmux-agy-usage.dat"
-chk "$(once | sed '1,/─/d' | grep '^[•·∣]*[3-9A-Z][A-Za-z][•·∣]*$' | tr -d '•·∣\n')" "5h7dFa7d5h7d3pGm" "限额条数可以多可以少"
+chk "$(once | grep -c '^[•·∣f]\{14\}$') $(once | grep -c ' 60% ') $(once | grep -c ' 30% ')" "7 0 1" "限额条数可以多可以少,AGY 不画 3p"
+chk "$(TMUX_CLAUDE_NOW=$NOW python3 "$ROOT/sidebar/quota-sidebar-collect.py" --json "$TMP" | jq -c '[.accounts[3].limits[] | [.id, .used_percent]]')" '[["7d_3p",60],["7d_gm",30]]' "接口里 3p 照给"
+echo "$NOW - - 60 1798460244 45 1798460244 30 1798460244 - - - - - -" > "$TMP/a/tmux-agy-usage.dat"
+chk "$(once | grep -c ' 45% ') $(once | grep -c ' 30% ')" "1 0" "AGY 还单独给 Ar 时:两个里画用得多的"
 data
 chk "$(grep -oE '[0-9]+% +[0-9]+d[0-9]+h$' <<< "$out" | tr -s ' ' | tr '\n' '|')" "85% 2d7h|15% 6d6h|31% 2d11h|30% 4d1h|" "周额度写还剩几天几小时"
 chk "$(grep -oE '[0-9]+h[0-9]+m$|[0-9]+m$' <<< "$out" | tr '\n' ' ')" "6m 1h32m 3h42m " "5 小时额度写还剩多久"
