@@ -116,7 +116,16 @@ good=$(ls "$TMP"/sessions/*.json 2>/dev/null | head -n1)
 json() { QUOTA_SIDEBAR_TMUX=$($T display -p '#{socket_path},#{pid}') python3 "$ROOT/sidebar/quota-sidebar-collect.py" --json "$1" 2>&1; }
 mkdir -p "$TMP/old"; echo '{"since":0,"seen":{}}' > "$TMP/old/seen.json"
 for age in 500 660; do ses w2 shell "" $age; json "$TMP/old" | jq -r '.windows[0]|"\(.state) \(.needs_you)"'; done > "$TMP/z"
-chk "$(tr '\n' ' ' < "$TMP/z")" "background false your_turn true " "后台命令挂满 10 分钟才算轮到你"
+chk "$(tr '\n' ' ' < "$TMP/z")" "background false your_turn true " "认不出后台命令时:说完满 10 分钟才算轮到你"
+# 认得出后台命令:看命令自己跑了多久,不看说完多久;右下角写几条
+mkdir -p "$TMP/tasks"; f=$(ls "$TMP"/sessions/*.json | head -n1); pid=$(basename "$f" .json)
+$T send-keys -t A:w2.1 "sleep 300 > $TMP/tasks/a.output & sleep 300 > $TMP/tasks/b.output & sleep 300 > $TMP/other.log &" Enter
+wait_for "pgrep -P $pid sleep | wc -l" 3 "起三条命令,两条是后台命令的样子"
+later() { ses w2 shell "" $((5 - $1)); QUOTA_SIDEBAR_TMUX=$($T display -p '#{socket_path},#{pid}') TMUX_CLAUDE_NOW=$(($(date +%s) + $1)) python3 "$ROOT/sidebar/quota-sidebar-collect.py" --json "$TMP/old" | jq -r '.windows[0]|"\(.state) \(.seconds) \(.background_commands)"'; }
+chk "$(later 500)" "background 5 2" "命令跑了不到 10 分钟:还在等它"
+chk "$(later 700)" "your_turn 5 2" "命令跑满 10 分钟算常驻:一说完就轮到你"
+ses w2 shell "" 130; wait_for "side | grep -c '^● 2:w2₂ *2m'" 1 "右下角写几条后台命令"; ses w2 busy "" 0; wait_for "side | grep -c '^[●○] 2:w2 '" 1 "在干活时不写"
+$T send-keys -t A:w2.1 "kill %1 %2 %3" Enter; wait_for "pgrep -P $pid sleep | wc -l" 0 "收掉测试命令"
 for change in '.waitingFor={"type":"permission"}|.status="waiting"' '.statusUpdatedAt=1e999' '.status=["idle"]' 'del(.tmux)' '.sessionId="a\u001bb"' 'del(.status)'; do
   ses w2 waiting "input needed" 60; f=$(ls "$TMP"/sessions/*.json | head -n1); jq -c "$change" "$f" > "$TMP/z" && mv "$TMP/z" "$f"
   chk "$(json "$TMP/run" | jq -r '[(.accounts|length),(.windows|length),.claude_sessions.files,.claude_sessions.parsed]|map(tostring)|join(" ")')" "4 0 1 0" "格式变了($change):额度照常,读懂 0 份"

@@ -47,10 +47,10 @@ for used, left, age, name in cases:
 
 # 对话名字也取极端值
 Q = q.Attention
-for name, index, mark in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["3", "12", "123", "Mb", "M"], ["", "\u00b9", "\u2079\u207a"]):
+for name, index, mark, shells in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["3", "12", "123", "Mb", "M"], ["", "\u00b9", "\u2079\u207a"], (0, 3, 12)):
     for state, old in (("asking", 0), ("approval", 99999), ("your_turn", 10**7), ("your_turn", 700), ("working", 0), ("working", 99999), ("background", 500)):
         table = {"@1": q.Window(index, name, "s", 1)}
-        todo, small = Q.lines(table, [q.Talk("claude", "s", "@1", "%1", state, NOW - old, False, 0, mark, "", "")], NOW)
+        todo, small = Q.lines(table, [q.Talk("claude", "s", "@1", "%1", state, NOW - old, False, 0, mark, "", "", shells=shells)], NOW)
         todo = [line for _, line in todo]
         if len(small) != 1 or q.width(small[0][1]) > W:
             bad.append((f"精简对话 {index}", str(small), len(small)))
