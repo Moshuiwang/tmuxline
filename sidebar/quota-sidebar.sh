@@ -7,10 +7,10 @@
 #   go <字母> <客户端>  跳到侧栏里编号 M<字母> 的窗口(在别的会话里)
 #   quota [账号]、talks [all|编号]、host   给 AI 读的短查询,纯文字;status 是全部内容的 JSON,给脚本用。说明见 sidebar/interface.md
 #   width <窗口>    侧栏被拖宽拖窄了就调回原宽
-#   line            按各会话当前窗口开没开侧栏,把底部改成一行或两行,并算一行时标签该缩到第几档
+#   line [foot]     按各会话当前窗口开没开侧栏,把底部改成一行或两行,并算一行时标签该缩到第几档;带 foot 时再打印侧栏的下边框(底部一行的最右 16 格,接在侧栏正下方)
 #   gone [窗口]     有分屏没了:只剩侧栏就一起关;侧栏被手动关掉就记住
 # 记在哪:窗口变量 @quota_sidebar=on/off(单独定过的,断电恢复靠存档带回);全部开关在 $STATE/all(1 或 0)。
-# 测试用环境变量:QUOTA_SIDEBAR_STATE、QUOTA_SIDEBAR_RUN 换目录。
+# 测试用环境变量:QUOTA_SIDEBAR_STATE、QUOTA_SIDEBAR_RUN 换目录,QUOTA_SIDEBAR_LOCALTIME 换掉本机时区文件。
 set -u
 umask 077   # 运行目录和里面的文件只给自己看
 W=16; MIN=120   # 左右边框各 1 格 + 里面 14 格(quota-sidebar-collect.py 的 W)
@@ -30,6 +30,19 @@ line() {
     [ "$now" = on ] || $T set -t "$s" status on
   done < <($T list-sessions -F '#{session_id}|#{E:@one_line_want}|#{status}|#{@tab_level}|#{?#{E:@one_line_want},#{E:@tab_level_want},0}' 2>/dev/null)
 }
+# 侧栏的下边框:tmux 的底部那行左右全通,侧栏伸不进去,所以由那行的最右 16 格来画,看着就到底了。
+# 右边嵌本机现在几点和时区(不看配置的 TIMEZONE),和左上角会话名同样的底色。不用 CST 这类缩写:好几个时区都叫 CST。
+foot() {
+  local TZ=:${QUOTA_SIDEBAR_LOCALTIME:-/etc/localtime} t z text tail="" left
+  export TZ; printf -v t '%(%H:%M %z)T' -1
+  z=${t#* }; text=" ${t% *} "
+  if [ "${z:1}" = 0000 ]; then text+=UTC
+  elif [ "${z:3}" = 00 ]; then text+="UTC${z:0:1}$((10#${z:1:2}))"
+  else text+="${z:0:1}$((10#${z:1:2})):${z:3}"; fi
+  text+=" "; [ ${#text} -lt 14 ] && tail=─
+  printf -v left '%*s' $((14 - ${#text} - ${#tail})) ''
+  printf '%s' "#[fg=#585b70,bg=terminal]╰${left// /─}#[fg=#cdd6f4,bg=#45475a,bold]$text#[fg=#585b70,bg=terminal,nobold]$tail╯#[default]"
+}
 RUN=${QUOTA_SIDEBAR_RUN:-}
 if [ -z "$RUN" ]; then
   RUN=${XDG_RUNTIME_DIR:-/run/user/$UID}; [ -d "$RUN" ] && [ -w "$RUN" ] || RUN=$HOME/.cache
@@ -44,6 +57,7 @@ start_collector() {   # 已经有一份在跑时它自己会退出。报错接�
 }
 # 状态栏每 2 秒调一次:只做幂等的设置,不排队;后台没在跑就拉起来(底部的圆点、时长和窗口名靠它,侧栏全关时也要有)
 if [ "${1:-}" = line ]; then
+  [ "${2:-}" = foot ] && foot
   server_tmux; line
   at=0; [ -r "$RUN/frame" ] && read -r at _ < "$RUN/frame"
   [[ $at =~ ^[0-9]+$ ]] && [ $((EPOCHSECONDS - at)) -le 20 ] || start_collector
@@ -103,7 +117,7 @@ show_pane() {
   stty -echo 2>/dev/null
   printf '\033[?25l\033[?7l\033[2J'
   local last="" resized=1 rows=24 started=0 i body out head sum shown="" at nh nm na spec dot=●
-  local own="" foot="" title T=$'\033[38;2;127;132;156m' full=24 B=$'\033[38;2;88;91;112m' N=$'\033[0m' flat="──────────────"
+  local own="" title T=$'\033[38;2;127;132;156m' full=24 B=$'\033[38;2;88;91;112m' N=$'\033[0m' flat="──────────────"
   local -a L V sizes blink
   while :; do
     head=; [ -r "$RUN/frame" ] && read -r head < "$RUN/frame"
@@ -115,28 +129,28 @@ show_pane() {
         continue
       fi
     else head=; fi
-    [ "$resized" = 1 ] && { resized=0; read -r rows _ < <(stty size 2>/dev/null); [[ ${rows:-} =~ ^[1-9][0-9]*$ ]] || rows=24; full=$rows; rows=$((full > 3 ? full - 2 : 1)); }
+    [ "$resized" = 1 ] && { resized=0; read -r rows _ < <(stty size 2>/dev/null); [[ ${rows:-} =~ ^[1-9][0-9]*$ ]] || rows=24; full=$rows; rows=$((full > 1 ? full - 1 : 1)); }
     if [ -z "$head" ]; then
       if [ $((EPOCHSECONDS - started)) -ge 10 ]; then
         started=$EPOCHSECONDS
         start_collector
       fi
-      at=0; shown=; foot=; blink=(); V=("启动中        ")
+      at=0; shown=; blink=(); V=("启动中        ")
     else
       mapfile -t L < "$RUN/frame"
       read -r at shown nh nm na spec <<< "${L[0]}"
-      # 开头那几行里只留自己的(会话名),嵌进上边框;clock 那行是现在几点,嵌进下边框
-      own=; foot=
+      # 开头那几行里只留自己的(会话名),嵌进上边框
+      own=
       for ((i = 2; i < 2 + nh; i++)); do
-        case ${L[i]%% *} in clock) foot=${L[i]#* } ;; "${TMUX_PANE:-}") own=${L[i]#* } ;; esac
+        case ${L[i]%% *} in "${TMUX_PANE:-}") own=${L[i]#* } ;; esac
       done
       L=("${L[@]:0:2}" "${L[@]:2+nh}")
       read -ra sizes <<< "$spec"; fit
     fi
-    body=$own$foot${V[*]}${blink[*]}
+    body=$own${V[*]}${blink[*]}
     if [ "$body" != "$last" ]; then
       last=$body; dot=●; out=$'\033[?2026h'
-      # 边框占满整高,内容从最上面往下排:对话多一个少一个,上面和边框都不跟着动
+      # 左右边框一直画到最底,下边框由底部那行画(foot);内容从最上面往下排:对话多一个少一个,上面和边框都不跟着动
       out+=$'\033[1;1H'"$B╭${own:-$flat}$B╮$N"
       for ((i = 0; i < rows; i++)); do
         out+=$'\033['"$((i + 2));1H"
@@ -145,7 +159,6 @@ show_pane() {
           title=${V[i]#"${L[1]}"}; out+="$B├──── $T$title$B ────┤$N"
         else out+="$B│$N${V[i]}$B│$N"; fi
       done
-      out+=$'\033['"$((rows + 2));1H$B╰${foot:-$flat}$B╯$N"
       printf '%s\033[?2026l' "$out"
     fi
     if [ "$at" = 0 ]; then read -r -t 0.5 -u 7; else read -r -t 2 -u 7; fi

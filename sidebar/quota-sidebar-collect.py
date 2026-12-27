@@ -11,11 +11,10 @@
      quota-sidebar-collect.py --once       打印一幅就退出(测试用,不测延迟)
      quota-sidebar-collect.py --marks      只把圆点、时长、窗口名写一遍就退出(测试用)
      quota-sidebar-collect.py --json <运行目录>  打印一次接口内容就退出(没有侧栏开着时由 quota-sidebar status 调用)
-测试用环境变量:TMUX_CLAUDE_DIR、TMUX_CODEX_STATE_DIR、TMUX_AGY_STATE_DIR、TMUX_CLAUDE_NOW(与状态栏脚本同名同义);QUOTA_SIDEBAR_LOCALTIME 换掉本机时区文件。
+测试用环境变量:TMUX_CLAUDE_DIR、TMUX_CODEX_STATE_DIR、TMUX_AGY_STATE_DIR、TMUX_CLAUDE_NOW(与状态栏脚本同名同义)。
 """
 
 import collections
-import datetime
 import fcntl
 import http.client
 import os
@@ -29,7 +28,6 @@ import time
 import traceback
 import unicodedata
 import zlib
-import zoneinfo
 
 HOME = os.path.expanduser("~")
 CLAUDE_DIR = os.environ.get("TMUX_CLAUDE_DIR") or f"{HOME}/.claude"
@@ -50,7 +48,6 @@ BLUE = "#89b4fa"   # 在干活的点,与 quota-sidebar.sh 里闪的那个同色
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#cba6f7"   # AGY 用紫色,与底部一致;绿色只留给「正常」
 
 SIGNAL = "\U000f08bf\U000f08bc\U000f08bd\U000f08be"   # 信号塔:空、1 格、2 格、3 格
-LOCALTIME = os.environ.get("QUOTA_SIDEBAR_LOCALTIME") or "/etc/localtime"
 WORLD = {"CF": ("www.cloudflare.com", "/cdn-cgi/trace")}
 
 DEFAULTS = {
@@ -896,28 +893,10 @@ def zone_text(offset):
     return f"{text}:{rest:02d}" if rest else "UTC" + text
 
 
-def local_clock(now):
-    """这台机器自己的时间和时区,不受 TIMEZONE 影响。"""
-    try:
-        with open(LOCALTIME, "rb") as f:
-            zone = zoneinfo.ZoneInfo.from_file(f)
-    except (OSError, ValueError):
-        zone = datetime.timezone.utc
-    at = datetime.datetime.fromtimestamp(now, zone)
-    return f"{at:%H:%M} {zone_text(at.utcoffset().total_seconds())}"
-
-
-def foot_line(now):
-    """嵌在下边框右边的本机时间,和左上角会话名同样的底色。"""
-    text = f" {local_clock(now)} "
-    tail = "─" if width(text) < W else ""
-    return c(LINE, "─" * (W - width(text + tail))) + "\033[1;48;2;69;71;90m" + c(TEXT, text) + c(LINE, tail)
-
-
 def frame_text(now, heads, machine, blocks, todo, ranks):
     """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、对话几行、每个账号「全部行数/去掉标尺后行数」;
-    第二行:分隔线;然后四段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行,「clock」那行是下边框里的时间,都要;对话每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
-    heads = [f"{pane} {pad(line)}" for pane, line in sorted({**heads, "clock": foot_line(now)}.items())]
+    第二行:分隔线;然后四段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行;对话每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
+    heads = [f"{pane} {pad(line)}" for pane, line in sorted(heads.items())]
     todo = [f"{rank} {pad(line)}" for rank, line in zip(ranks, todo)]
     sizes = [len(heads), len(machine), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
     sizes = " ".join(str(x) for x in sizes)

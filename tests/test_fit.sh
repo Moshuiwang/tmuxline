@@ -13,4 +13,10 @@ chk "$(try 9)" "机器|──额度|甲1|甲2|乙1|乙2|──会话|d|还有 4 
 chk "$(try 5)" "机器|──额度|甲1|甲2|乙1|" "再矮:不列对话,从最后一个账号起去标尺"
 rows=13; fit; chk "${blink[*]}" "7 9" "闪的是哪几行"
 rows=11; fit; chk "${blink[*]}" "" "收起的不闪"
+# 侧栏下边框:16 格,本机时间和时区,不看 TIMEZONE
+eval "$(sed -n '/^foot() {/,/^}/p' "$ROOT/sidebar/quota-sidebar.sh")"
+for z in "Etc/UTC|╰── H UTC ─╯" "Asia/Shanghai|╰ H UTC+8 ─╯" "Pacific/Kiritimati|╰ H UTC+14 ╯" "America/Phoenix|╰ H UTC-7 ─╯" "Asia/Kolkata|╰ H +5:30 ─╯" "不存在|╰── H UTC ─╯"; do
+  QUOTA_SIDEBAR_LOCALTIME=/usr/share/zoneinfo/${z%%|*}; out=$(foot | sed 's/#\[[^]]*\]//g')
+  chk "$(sed 's/[0-9][0-9]:[0-9][0-9]/H/' <<< "$out") ${#out}" "${z#*|} 16" "下边框:${z%%|*}"
+done
 exit $fail

@@ -62,12 +62,6 @@ for name in NAMES + ["", "🇹🇿tz", "👀" * 9, "很长的会话名字啊啊"
 for offset, want in ((0, "UTC"), (28800, "UTC+8"), (-18000, "UTC-5"), (50400, "UTC+14"), (19800, "+5:30"), (-12600, "-3:30"), (37800, "+10:30")):
     if q.zone_text(offset) != want:
         bad.append(("时区写法", q.zone_text(offset), want))
-for zone, want in (("Etc/UTC", "10:54 UTC"), ("Asia/Shanghai", "18:54 UTC+8"), ("Pacific/Kiritimati", "00:54 UTC+14"), ("Australia/Lord_Howe", "21:54 UTC+11"),
-                   ("Asia/Kolkata", "16:24 +5:30"), ("Australia/Darwin", "20:24 +9:30"), ("不存在", "10:54 UTC")):
-    q.LOCALTIME = f"/usr/share/zoneinfo/{zone}"   # 进程的 TZ 是北京,钟要用本机的
-    check("时间", q.foot_line(NOW))
-    if clean(q.foot_line(NOW)).strip("─ ") != want:
-        bad.append(("本机时间", clean(q.foot_line(NOW)), want))
 
 # 标尺:任何用量、任何时刻,14 格都是进度,没有别的字;Fable 的竖线写成 f
 for used, here, mark in itertools.product(range(101), [None, *range(W)], "\u2223f"):

@@ -50,10 +50,10 @@ W1=$($T display -p -t A:w1 '#{window_id}'); box() { $T capture-pane -p $1 -t "$W
 wait_for "side | grep -c '^[•·∣f]\{14\}\$'" 8 "侧栏里有画面"
 up=$(bash "$ROOT/claude/tmux-uptime.sh"); first() { box | head -n1; }
 wait_for first "╭ A ─────── $up ╮" "标题嵌在上边框:会话名和开机多久"
-foot() { box | tail -n1; }; clock() { [ "$(foot)" = "╰── $(TZ=UTC date +%H:%M) UTC ─╯" ]; echo $?; }
-wait_for clock 0 "下边框在最底,右边是本机现在几点和时区(不看配置的时区)"
+foot() { $U capture-pane -p -t o | tail -n2 | sed 's/.*\(.\{16\}\)$/\1/' | tr '\n' '|'; }; clock() { [ "$(foot)" = "│              │|╰── $(TZ=UTC date +%H:%M) UTC ─╯|" ]; echo $?; }
+wait_for clock 0 "左右边框画到最底,底部那行正好接上下边框:本机现在几点和时区(不看配置的时区)"
 chk "$(box | grep -c '^├──── 额度 ────┤$') $(box | grep -c '会话 ────┤$')" "1 0" "额度有标题;没有对话时不写会话标题"
-chk "$(box | sed '1d;$d' | grep -vc '^[│├].*[│┤]$')" 0 "左右边框每行都有"
+chk "$(box | sed 1d | grep -vc '^[│├].*[│┤]$')" 0 "左右边框每行都有"
 $T rename-session -t A "改名"; wait_for first "╭ 改名 ──── $up ╮" "会话改名跟着变"
 $T rename-session -t 改名 "名字特别长的会话abc"; wait_for first "╭ 名字特别  $up ╮" "会话名太长:截短,开机时长还在"
 $T rename-session -t "名字特别长的会话abc" A; wait_for first "╭ A ─────── $up ╮" "改回来"
@@ -68,7 +68,7 @@ chk "$(last | grep -c "$up")" 0 "一行时左下角不写会话名和开机时�
 $U send-keys -t o C-b; wait_for "last -e | grep -c '48;2;224;175;59'" 1 "按下 Prefix:当前标签变黄"; $U send-keys -t o Escape; wait_for "last -e | grep -c '48;2;224;175;59'" 0 "松开后变回来"
 $T set -p -t A:w2.1 @claude_state wait ';' set -p -t A:w2.1 @claude_age '#[fg=#f9e2af]50m' ';' set -p -t A:w2.1 @claude_sub_mark ✦²
 chk "$(tab w2)" " 2:w2" "一行时标签只写编号和窗口名"; chk "$(last | grep -c '●\|50m\|✦')" 0 "一行时没有圆点和时长"
-$U resize-window -t o -x 121 -y 41; $T rename-window -t A:w2 "$(printf 'n%.0s' $(seq 130))"; wait_for "last | tr -s ' '" " 1:w1 2:nnnnnn…" "标签太长:截短窗口名"
+$U resize-window -t o -x 121 -y 41; $T rename-window -t A:w2 "$(printf 'n%.0s' $(seq 130))"; wait_for "last | sed 's, *╰.*,,' | tr -s ' '" " 1:w1 2:nnnnnn…" "标签太长:截短窗口名"
 $T rename-window -t A:2 w2; $U resize-window -t o -x 159 -y 41
 $T select-window -t A:w2; chk "$(st)" "" "切到没开的窗口:两行"
 wait_for "$U capture-pane -p -t o | tail -n1 | grep -c 50m" 1 "两行时圆点仍在第二行"
@@ -90,7 +90,7 @@ ses() { # $1=窗口 $2=状态 $3=等什么 $4=几秒前
   local pid pane wid; read -r pid pane wid < <($T list-panes -t "A:$1" -F '#{pane_pid} #{pane_id} #{window_id}' | head -n1)
   printf '{"kind":"interactive","sessionId":"%s","tmux":"A:%s.%s","status":"%s","waitingFor":"%s","statusUpdatedAt":%s000,"promptedAt":1}' "$1" "$wid" "$pane" "$2" "$3" $(($(date +%s) - $4)) > "$TMP/sessions/$pid.json"
 }
-todo() { side | sed '1,/^──── 会话/d' | sed '$d' | sed 's/  *$//; /^─*$/d' | tr -s ' ' | tr '\n' '|'; }
+todo() { side | sed '1,/^──── 会话/d' | sed 's/  *$//; /^─*$/d' | tr -s ' ' | tr '\n' '|'; }
 wait_for todo "" "没有对话,整块不显示"
 ses w2 waiting "input needed" 130; wait_for todo "? 2:w2 2m|" "在问你"
 chk "$(box | grep -c '^├──── 会话 ────┤$')" 1 "有对话时写会话标题"
@@ -125,17 +125,17 @@ wait_for "api '.windows[0] | [.label,.state,.needs_you,.blocked,.window_name] | 
 chk "$(api '[.accounts[].id] | join(" ")')" "claude codex codex2 agy" "接口:四个账号"
 chk "$(api '.accounts[0].limits[1] | [.id,.used_percent,.remaining_percent,.window_seconds] | map(tostring) | join(" ")')" "7d 85 15 604800" "接口:额度数字"
 chk "$(stat -c %a "$TMP/run/status.json" "$TMP/run/frame" | tr '\n' ' ')" "600 600 " "接口文件只有自己能读"
-blank() { side | sed '1d;$d' | sed '/^? /,$d' | grep -c '^ *$'; }
+blank() { side | sed 1d | sed '/^? /,$d' | grep -c '^ *$'; }
 chk "$(blank)" 0 "放得下:账号之间也不空行"
 rulers() { side | grep -c '^[•·∣f]\{14\}$'; }; R41=$(rulers)
 H41=$(box | wc -l)
-short() { [ "$(box | wc -l)" -lt "$H41" ] && box | tail -n1 | grep -c '^╰.*╯$'; rulers; side | grep -c '^? 2:w2'; }   # 真的变矮、并且重画完了(下边框在最底)
-$U resize-window -t o -x 159 -y 31; wait_for short "1
+short() { [ "$(box | wc -l)" -lt "$H41" ] && box | grep -vc '^[╭│├].*[╮│┤]$'; rulers; side | grep -c '^? 2:w2'; }   # 真的变矮、并且重画完了(每行都有左右边框)
+$U resize-window -t o -x 159 -y 31; wait_for short "0
 $R41
 1" "矮一点:标尺一条不少,对话还在"
 $U resize-window -t o -x 159 -y 24; wait_for "side | grep -c '^? 2:w2'" 0 "窗口矮:先不列对话"
 chk "$(side | grep -c ^󰋊) $(side | grep -c '^Claude\|^Codex\|^AGY')" "1 4" "窗口矮:服务器状态和四个账号都在"
-$U resize-window -t o -x 159 -y 12; wait_for "side | grep -c '^Claude\|^Codex\|^AGY'" 1 "更矮:从最后一个账号起去掉"
+$U resize-window -t o -x 159 -y 11; wait_for "side | grep -c '^Claude\|^Codex\|^AGY'" 1 "更矮:从最后一个账号起去掉"
 chk "$(side | grep -c ^󰋊)" 1 "更矮:服务器状态还在"
 $U resize-window -t o -x 159 -y 41; rm -f "$TMP"/sessions/*; wait_for todo "" "对话关了就不列"
 fi
