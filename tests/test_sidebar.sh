@@ -73,8 +73,10 @@ $T rename-window -t A:2 w2; $U resize-window -t o -x 159 -y 41
 $T select-window -t A:w2; chk "$(st)" "" "切到没开的窗口:两行"
 wait_for "$U capture-pane -p -t o | tail -n1 | grep -c 50m" 1 "两行时圆点仍在第二行"
 chk "$($U capture-pane -p -t o | tail -n2 | head -n1 | grep -c "A.*$up")" 1 "两行时左下角照旧"
+two() { $U capture-pane -p -t o | tail -n1 | grep -cE "[^╰─] $(TZ=UTC date +%H:%M) UTC *$"; }
+wait_for two 1 "没开侧栏:时间也在最右下角,不带边框"
 $T select-window -t A:w1; chk "$(st)" on "切回来:一行"
-$T resize-pane -Z -t A:w1; wait_for st "" "放大:两行"
+$T resize-pane -Z -t A:w1; wait_for st "" "放大:两行"; wait_for two 1 "放大时:时间也在最右下角"
 $T resize-pane -Z -t A:w1; wait_for st on "缩回:一行"
 $T set -pu -t A:w2.1 @claude_state ';' set -pu -t A:w2.1 @claude_age ';' set -pu -t A:w2.1 @claude_sub_mark
 chk "$($T display -p -t A:w1 '#{E:@tab}')" "1:w1" "标签不多出分屏数"
@@ -127,16 +129,23 @@ chk "$(api '.accounts[0].limits[1] | [.id,.used_percent,.remaining_percent,.wind
 chk "$(stat -c %a "$TMP/run/status.json" "$TMP/run/frame" | tr '\n' ' ')" "600 600 " "接口文件只有自己能读"
 blank() { side | sed 1d | sed '/^? /,$d' | grep -c '^ *$'; }
 chk "$(blank)" 0 "放得下:账号之间也不空行"
-rulers() { side | grep -c '^[•·∣f]\{14\}$'; }; R41=$(rulers)
-H41=$(box | wc -l)
-short() { [ "$(box | wc -l)" -lt "$H41" ] && box | grep -vc '^[╭│├].*[╮│┤]$'; rulers; side | grep -c '^? 2:w2'; }   # 真的变矮、并且重画完了(每行都有左右边框)
-$U resize-window -t o -x 159 -y 31; wait_for short "0
-$R41
-1" "矮一点:标尺一条不少,对话还在"
-$U resize-window -t o -x 159 -y 24; wait_for "side | grep -c '^? 2:w2'" 0 "窗口矮:先不列对话"
-chk "$(side | grep -c ^󰋊) $(side | grep -c '^Claude\|^Codex\|^AGY')" "1 4" "窗口矮:服务器状态和四个账号都在"
-$U resize-window -t o -x 159 -y 11; wait_for "side | grep -c '^Claude\|^Codex\|^AGY'" 1 "更矮:从最后一个账号起去掉"
-chk "$(side | grep -c ^󰋊)" 1 "更矮:服务器状态还在"
+# 逐档变矮(这里没配 ping,服务器 3 行;四个账号都是 1+2+2 行):看每档的 标尺数、带重置时间的行数、网络行数、写名字的会话、编号
+ses w1 busy "" 0; ses w2 waiting "input needed" 0
+n1=$(python3 -c 'print(chr(0xf0ca0))') n2=$(python3 -c 'print(chr(0xf0ca2))') o1=$(python3 -c 'print(chr(0xf0ca1))')
+shape() { local s; s=$(side); echo "$(grep -c '^[•·∣f]\{14\}$' <<< "$s") $(grep -cE '%.*[0-9][hm]$| -$' <<< "$s") $(grep -c ' CF ' <<< "$s") $(grep -c '^[●○?] [12]:w' <<< "$s") $(grep -c "^[$n1$o1] $n2 *\$" <<< "$s") $(box | grep -vc '^[╭│├].*[╮│┤]$')"; }
+at() { $U resize-window -t o -x 159 -y "$1"; wait_for shape "$2 0" "窗口高 $1:$3"; }   # 侧栏比窗口矮 1 行,再减上边框
+at 41 "8 8 1 2 0" "全部显示"
+at 28 "8 8 1 0 1" "会话只剩编号"
+wait_for "side | grep -c '^$o1 $n2'" 1 "编号:在干活的变空心"; wait_for "side | grep -c '^$n1 $n2'" 1 "编号:又变回实心"
+wait_for "box -e | grep -a $n2 | grep -ac '38;2;223;136;150m$n2'" 1 "编号:在问你的是红色"
+at 26 "0 8 1 0 1" "额度去掉标尺"
+at 18 "0 0 1 0 1" "额度排成一行"
+chk "$(side | grep -c '^[^ ] 31%    [^ ] 85%$')" 1 "额度排成一行:两个饼图和百分比"
+at 15 "0 0 0 0 1" "服务器去掉网络"
+at 13 "0 0 0 0 0" "精简完还不够:去掉会话"
+chk "$(side | grep -c ^󰋊) $(side | grep -c '^Claude\|^Codex\|^AGY')" "1 4" "服务器状态和四个账号都在"
+$U resize-window -t o -x 159 -y 9; wait_for "side | grep -c '^Claude\|^Codex\|^AGY'" 2 "更矮:从最后一个账号起去掉"
+chk "$(side | grep -c ^󰋊) $(foot | grep -cE "\|╰── [0-9:]{5} UTC ─╯")" "1 1" "更矮:服务器状态和右下角的时间还在"
 $U resize-window -t o -x 159 -y 41; rm -f "$TMP"/sessions/*; wait_for todo "" "对话关了就不列"
 fi
 if [ "$PART" = open ]; then

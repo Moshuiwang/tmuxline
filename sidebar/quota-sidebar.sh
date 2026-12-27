@@ -7,7 +7,7 @@
 #   go <字母> <客户端>  跳到侧栏里编号 M<字母> 的窗口(在别的会话里)
 #   quota [账号]、talks [all|编号]、host   给 AI 读的短查询,纯文字;status 是全部内容的 JSON,给脚本用。说明见 sidebar/interface.md
 #   width <窗口>    侧栏被拖宽拖窄了就调回原宽
-#   line [foot]     按各会话当前窗口开没开侧栏,把底部改成一行或两行,并算一行时标签该缩到第几档;带 foot 时再打印侧栏的下边框(底部一行的最右 16 格,接在侧栏正下方)
+#   line [foot|clock]  按各会话当前窗口开没开侧栏,把底部改成一行或两行,并算一行时标签该缩到第几档;带 foot 时再打印侧栏的下边框(底部一行的最右 16 格,接在侧栏正下方),带 clock 时只打印时间(底部两行时的最右下角)
 #   gone [窗口]     有分屏没了:只剩侧栏就一起关;侧栏被手动关掉就记住
 # 记在哪:窗口变量 @quota_sidebar=on/off(单独定过的,断电恢复靠存档带回);全部开关在 $STATE/all(1 或 0)。
 # 测试用环境变量:QUOTA_SIDEBAR_STATE、QUOTA_SIDEBAR_RUN 换目录,QUOTA_SIDEBAR_LOCALTIME 换掉本机时区文件。
@@ -32,14 +32,15 @@ line() {
 }
 # 侧栏的下边框:tmux 的底部那行左右全通,侧栏伸不进去,所以由那行的最右 16 格来画,看着就到底了。
 # 右边嵌本机现在几点和时区(不看配置的 TIMEZONE),和左上角会话名同样的底色。不用 CST 这类缩写:好几个时区都叫 CST。
-foot() {
+foot() {   # $1=clock 只要时间,不画边框
   local TZ=:${QUOTA_SIDEBAR_LOCALTIME:-/etc/localtime} t z text tail="" left
   export TZ; printf -v t '%(%H:%M %z)T' -1
   z=${t#* }; text=" ${t% *} "
   if [ "${z:1}" = 0000 ]; then text+=UTC
   elif [ "${z:3}" = 00 ]; then text+="UTC${z:0:1}$((10#${z:1:2}))"
   else text+="${z:0:1}$((10#${z:1:2})):${z:3}"; fi
-  text+=" "; [ ${#text} -lt 14 ] && tail=─
+  text+=" "; [ "${1:-}" = clock ] && { printf '%s' "#[fg=#cdd6f4,bg=#45475a,bold]$text#[default]"; return; }
+  [ ${#text} -lt 14 ] && tail=─
   printf -v left '%*s' $((14 - ${#text} - ${#tail})) ''
   printf '%s' "#[fg=#585b70,bg=terminal]╰${left// /─}#[fg=#cdd6f4,bg=#45475a,bold]$text#[fg=#585b70,bg=terminal,nobold]$tail╯#[default]"
 }
@@ -57,7 +58,7 @@ start_collector() {   # 已经有一份在跑时它自己会退出。报错接�
 }
 # 状态栏每 2 秒调一次:只做幂等的设置,不排队;后台没在跑就拉起来(底部的圆点、时长和窗口名靠它,侧栏全关时也要有)
 if [ "${1:-}" = line ]; then
-  [ "${2:-}" = foot ] && foot
+  case ${2:-} in foot|clock) foot "$2" ;; esac
   server_tmux; line
   at=0; [ -r "$RUN/frame" ] && read -r at _ < "$RUN/frame"
   [[ $at =~ ^[0-9]+$ ]] && [ $((EPOCHSECONDS - at)) -le 20 ] || start_collector
@@ -65,46 +66,49 @@ if [ "${1:-}" = line ]; then
 fi
 SELF=$(readlink -f "$0")
 
-# 把三段拼成 V。账号之间不空行:以前放得下才空,对话多一个少一个整段就跟着跳。放不下时按重要性从下往上舍:先少列对话,再从最后一个账号起去掉标尺,再从最后一个账号起整个去掉,机器和网络留到最后。
-# 用 show_pane 的 L(整个文件,已去掉标题行)rows nm na sizes;顺便记下哪几行的点要闪(blink)
+# 把三段拼成 V。放不下时先精简、内容尽量都在,从最不要紧的压起(对话 < 额度 < 服务器),压到放得下为止:
+#   1 对话只剩编号  2 额度去掉标尺  3 额度去掉重置时间、百分比排成一行  4 服务器去掉网络
+# 都压完还不够才整块去掉:对话 → 从最后一个账号起去额度,服务器留到最后。各账号一起换,不会有的精简有的不精简。
+# 用 show_pane 的 L(整个文件,已去掉标题行)rows nm ns na nc sizes;顺便记下要闪的格子(blink,每个是 行;列:亮时:暗时)
 fit() {
-  local n=${#sizes[@]} i need at=2 room hide used=0 line rank
-  local -a keep
-  blink=()
-  need=$((nm + (n > 0 ? 1 : 0)))   # 1 = 分隔线
-  for ((i = 0; i < n; i++)); do keep[i]=${sizes[i]%/*}; need=$((need + keep[i])); done
-  for ((i = n - 1; i >= 0 && need > rows; i--)); do need=$((need - keep[i] + ${sizes[i]#*/})); keep[i]=${sizes[i]#*/}; done
-  for ((i = n - 1; i >= 0 && need > rows; i--)); do need=$((need - keep[i] - (i == 0 ? 1 : 0))); keep[i]=0; done
-  V=("${L[@]:2:nm < rows ? nm : rows}"); at=$((2 + nm))
-  for ((i = 0; i < n; i++)); do
-    if [ "${keep[i]}" -gt 0 ]; then
-      if [ "$used" = 0 ]; then V+=("${L[1]}额度"); used=1; fi
-      V+=("${L[@]:at:keep[i]}")
-    fi
-    at=$((at + ${sizes[i]%/*}))
+  local n=${#sizes[@]} i a b h lv k=0 m s=$na small=0 need at line x
+  local -a sum=(0 0 0)
+  for x in "${sizes[@]}"; do IFS=/ read -r a b h <<< "$x"; sum=($((sum[0] + a)) $((sum[1] + b)) $((sum[2] + h))); done
+  for lv in 0 1 2 3 4; do
+    [ "$lv" -ge 1 ] && [ "$nc" -lt "$na" ] && { small=1; s=$nc; }
+    k=$((lv < 2 ? 0 : lv > 2 ? 2 : 1)); m=$((lv < 4 ? nm : ns))
+    need=$((m + (n > 0 ? 1 + sum[k] : 0) + (s > 0 ? 1 + s : 0)))
+    [ "$need" -le "$rows" ] && break
   done
-  for ((i = 0; i < n; i++)); do [ "${keep[i]}" = "${sizes[i]%/*}" ] || return 0; done   # 账号没放全就不列对话
-  room=$((rows - need - 1))   # 减去对话上面的分隔线
-  [ "$na" -gt 0 ] && [ "$room" -gt 0 ] || return 0
+  [ "$need" -gt "$rows" ] && [ "$s" -gt 0 ] && { need=$((need - s - 1)); s=0; }
+  while [ "$need" -gt "$rows" ] && [ "$n" -gt 0 ]; do n=$((n - 1)); need=$((need - ${sizes[n]##*/} - (n == 0 ? 1 : 0))); done
+  V=("${L[@]:2:m < rows ? m : rows}"); at=$((2 + nm)); blink=()
+  [ "$n" -gt 0 ] && V+=("${L[1]}额度")
+  for ((i = 0; i < ${#sizes[@]}; i++)); do
+    IFS=/ read -r a b h <<< "${sizes[i]}"
+    if [ "$i" -lt "$n" ]; then
+      case $k in 0) V+=("${L[@]:at:a}") ;; 1) V+=("${L[@]:at:b}") ;; *) V+=("${L[at]}" "${L[@]:at+a:h-1}") ;; esac
+    fi
+    at=$((at + a + h - 1))
+  done
+  [ "$s" -gt 0 ] || return 0
   V+=("${L[1]}会话")
-  hide=0; [ "$na" -gt "$room" ] && hide=$((na - room + 1))   # 最后一行让给「还有 N 个」
-  # 每行开头是去留次序,收起次序最靠后的几个,剩下的仍按编号排
-  for line in "${L[@]:at:na}"; do
-    rank=${line%% *}; [ "${rank%b}" -lt $((na - hide)) ] || continue
-    [ "$rank" = "${rank%b}" ] || blink+=(${#V[@]})
+  for line in "${L[@]:at + small * na:s}"; do
+    x=${line%% *}; [ "$x" = - ] && x=
+    while [ -n "$x" ]; do blink+=("$((${#V[@]} + 2));${x%%,*}"); [[ $x == *,* ]] && x=${x#*,} || x=; done
     V+=("${line#* }")
   done
-  if [ "$hide" -gt 0 ]; then
-    V+=("还有 $hide 个$(printf '%*s' $((6 - ${#hide})) '')")
-  fi
 }
 
-# 在干活的点每 2 秒在 ● ○ 之间换,与底部原来的一样;只重写那一格
+# 在干活的每 2 秒在实心和空心之间换;只重写那几格
 flash() {
-  local i out=""
+  local x out=""
   [ ${#blink[@]} -gt 0 ] || return 0
-  [ "$dot" = ● ] && dot=○ || dot=●
-  for i in "${blink[@]}"; do out+=$'\033['"$((i + 2));2H"$'\033[38;2;137;180;250m'"$dot"; done
+  lit=$((1 - lit))
+  for x in "${blink[@]}"; do
+    out+=$'\033['"${x%%:*}H"; x=${x#*:}
+    [ "$lit" = 1 ] && out+=${x%:*} || out+=${x#*:}
+  done
   printf '%s\033[0m' "$out"
 }
 
@@ -116,13 +120,13 @@ show_pane() {
   trap 'last=; resized=1' WINCH
   stty -echo 2>/dev/null
   printf '\033[?25l\033[?7l\033[2J'
-  local last="" resized=1 rows=24 started=0 i body out head sum shown="" at nh nm na spec dot=●
+  local last="" resized=1 rows=24 started=0 i body out head sum shown="" at nh nm ns na nc spec lit=1
   local own="" title T=$'\033[38;2;127;132;156m' full=24 B=$'\033[38;2;88;91;112m' N=$'\033[0m' flat="──────────────"
   local -a L V sizes blink
   while :; do
     head=; [ -r "$RUN/frame" ] && read -r head < "$RUN/frame"
     read -r at sum _ <<< "$head"
-    if [[ $head =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+\ [0-9]+(\ [0-9]+/[0-9]+)*$ ]] && [ $((EPOCHSECONDS - at)) -le 20 ]; then
+    if [[ $head =~ ^[0-9]+(\ [0-9]+){6}(\ [0-9]+/[0-9]+/[0-9]+)*$ ]] && [ $((EPOCHSECONDS - at)) -le 20 ]; then
       # 内容没变、窗口没变:只看了第一行就继续等,最多换一下在闪的点
       if [ "$resized" = 0 ] && [ "$sum" = "$shown" ]; then
         if [ -e "$RUN/idle" ]; then read -r -t 8 -u 7; else flash; read -r -t 2 -u 7; fi   # idle:没人连着 tmux,放慢
@@ -138,7 +142,7 @@ show_pane() {
       at=0; shown=; blink=(); V=("启动中        ")
     else
       mapfile -t L < "$RUN/frame"
-      read -r at shown nh nm na spec <<< "${L[0]}"
+      read -r at shown nh nm ns na nc spec <<< "${L[0]}"
       # 开头那几行里只留自己的(会话名),嵌进上边框
       own=
       for ((i = 2; i < 2 + nh; i++)); do
@@ -149,7 +153,7 @@ show_pane() {
     fi
     body=$own${V[*]}${blink[*]}
     if [ "$body" != "$last" ]; then
-      last=$body; dot=●; out=$'\033[?2026h'
+      last=$body; lit=1; out=$'\033[?2026h'
       # 左右边框一直画到最底,下边框由底部那行画(foot);内容从最上面往下排:对话多一个少一个,上面和边框都不跟着动
       out+=$'\033[1;1H'"$B╭${own:-$flat}$B╮$N"
       for ((i = 0; i < rows; i++)); do

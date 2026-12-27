@@ -44,6 +44,7 @@ RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#585b70"   # LINE 与 quota-sidebar.sh 的边框同色
 DOT = "#585b70"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
+FAINT = "#45597d"   # 没有空心图标的编号,闪的时候换成这个暗蓝
 BLUE = "#89b4fa"   # 在干活的点,与 quota-sidebar.sh 里闪的那个同色
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#cba6f7"   # AGY 用紫色,与底部一致;绿色只留给「正常」
 
@@ -254,12 +255,21 @@ def quota_line(x, now, color, stale, conf):
     return ends(used_text(x.used, color, stale, conf), c(DIM if stale else MUTED, when))
 
 
-class Block(list):
-    """一个账号的几行;tracks = 最后几行是标尺,矮的时候可以去掉。"""
+def quota_flat(numbers, now, color, stale, conf):
+    """精简到底时各条额度排成一行,只有饼图和百分比:5 小时在左,周额度在右。"""
+    cells = {}
+    for x in numbers:
+        passed = x.reset is not None and x.reset <= now
+        cells.setdefault(x.span > DAY, c(DIM, "\U000f0130  --") if passed else used_text(x.used, color, stale, conf))
+    return ends(cells.get(False, ""), cells.get(True, ""))
 
-    def __init__(self, lines, tracks=0):
+
+class Block(list):
+    """一个账号的几行。plain = 去掉标尺后剩几行;flat = 再精简时标题下面换成这几行。"""
+
+    def __init__(self, lines, plain=None, flat=()):
         super().__init__(lines)
-        self.tracks = tracks
+        self.plain, self.flat = len(lines) if plain is None else plain, list(flat)
 
 
 def quota_blocks(conf, people, now):
@@ -276,8 +286,9 @@ def quota_blocks(conf, people, now):
         note = ago(gap) if stale else cut(right, W - 1 - min(width(left), 7))
         title = ends(bold(c(DIM if stale else color, cut(left, W - width(note) - (1 if note else 0)))),
                      c(YELLOW if stale else MUTED, note))
-        blocks.append(Block([title] + [quota_line(x, now, color, stale, conf) for x in limits if x.number]
-                            + [track(x, now, color, stale) for x in limits], len(limits)))
+        numbers = [x for x in limits if x.number]
+        blocks.append(Block([title] + [quota_line(x, now, color, stale, conf) for x in numbers] + [track(x, now, color, stale) for x in limits],
+                            1 + len(numbers), [quota_flat(numbers, now, color, stale, conf)] if numbers else []))
     return blocks
 
 
@@ -450,6 +461,17 @@ class Machine:
 
 # ---------- 要你管的对话 ----------
 
+def badge(label):
+    """窗口编号的圆圈图标 (实心, 空心):0–9 和别的会话的 Ma…Mm。两位数没有这种图标,直接写数字。"""
+    if re.fullmatch("[0-9]", label):
+        at = 0xF0C9E + 2 * int(label)
+    elif re.fullmatch("M[a-m]", label):
+        at = 0xF0BEC + 3 * (ord(label[1]) - ord("a"))
+    else:
+        return label, label
+    return chr(at), chr(at + 1)
+
+
 Pane = collections.namedtuple("Pane", "window session index pane pid sub_mark subs claude claude_at claude_age codex codex_at codex_age codex_id "
                               "agy agy_at agy_age auto named_at bar session_name name")
 PANE_FORMAT = "P|" + "|".join(("#{window_id}", "#{session_id}", "#{window_index}", "#{pane_id}", "#{pane_pid}", "#{@claude_sub_mark}", "#{@claude_subs}",
@@ -610,9 +632,9 @@ class Attention:
 
     @staticmethod
     def lines(table, talks, now):
-        """侧栏上的 (每个对话一行、按窗口编号排, 每行的去留次序)。只画 Claude;一个窗口里有几个对话就写最要紧的那个。
-        去留次序:放不下时号大的先收起。红 ?! 卡住 < 黄 没看过 < 灰 看过 < 蓝 在干活、后台还在跑;同类里等得久的小。
-        次序后面带 b 的,侧栏让它的点闪。"""
+        """侧栏上的对话,给两种画法:(每个对话一行, 精简成编号的几行),都按窗口编号排。只画 Claude;一个窗口里有几个对话就写最要紧的那个。
+        每行是 (哪几格要闪, 内容)。颜色:红 卡住,黄 没看过,灰 看过,蓝 在干活、后台还在跑。
+        要闪的写成 列:亮时:暗时,几处用逗号隔开,没有就是 -;列从边框算起,第一格是 2。"""
         best, marks = {}, {}
         for x in talks:
             if x.agent != "claude" or x.state == "unknown" or x.state == "your_turn" and not x.asked:
@@ -623,17 +645,27 @@ class Attention:
                 level = 2   # 刚停下先当还在干活,接着又动起来时点不来回变
             best[x.window] = min(best.get(x.window, (9,)), (level, x.since, "!" if x.state == "approval" else "?" if level == 0 else "\u25cf"))
         order = list(table)
-        rank = {wid: i for i, wid in enumerate(sorted(best, key=lambda wid: ((0, 1, 3, 4, 2)[best[wid][0]], best[wid])))}
-        out, ranks = [], []
+        out, cells = [], []
         for wid in sorted(best, key=order.index):
             (level, at, dot), (label, name) = best[wid], table[wid][:2]
             age, mark = ago(int(now - at)).rstrip("前"), marks[wid]
             name = cut(name, W - 4 - width(label) - width(age) - width(mark))
             color = (RED, YELLOW, BLUE, BLUE, DIM)[level]
-            out.append(ends(c(color, dot) + " " + c(MUTED, label + ":") + c(TEXT, name) + (c(AGY, mark) if mark else ""),
-                            c(DIM, age)))
-            ranks.append(f"{rank[wid]}{'b' if level == 2 else ''}")
-        return out, ranks
+            line = ends(c(color, dot) + " " + c(MUTED, label + ":") + c(TEXT, name) + (c(AGY, mark) if mark else ""), c(DIM, age))
+            out.append((f"2:{c(BLUE, dot)}:{c(BLUE, chr(0x25cb))}" if level == 2 else "-", line))
+            on, off = badge(label)
+            cells.append((width(on), c(color, on), c(color if on != off else FAINT, off) if level == 2 else None))
+        small, used = [], W
+        for size, on, off in cells:
+            if used + size > W:
+                small.append(([], []))
+                used = 0
+            blink, texts = small[-1]
+            if off:
+                blink.append(f"{used + 2}:{on}:{off}")
+            texts.append(on)
+            used += size + 1   # 隔一格:图标后面有空格,终端才会画大
+        return out, [(",".join(blink) or "-", " ".join(texts)) for blink, texts in small]
 
 
 # ---------- 底部的圆点和时长、窗口名 ----------
@@ -893,14 +925,16 @@ def zone_text(offset):
     return f"{text}:{rest:02d}" if rest else "UTC" + text
 
 
-def frame_text(now, heads, machine, blocks, todo, ranks):
-    """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、对话几行、每个账号「全部行数/去掉标尺后行数」;
-    第二行:分隔线;然后四段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行;对话每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
+def frame_text(now, heads, machine, blocks, todo, small):
+    """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、其中精简后留几行、对话几行、精简后几行、
+    每个账号「全部行数/去掉标尺后/精简到底」。第二行:分隔线;然后各段依次排。
+    开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行;账号的行后面跟着精简到底时标题下面换上的行;
+    对话先是每个一行的,再是精简的,每行是「要闪的格子 内容」。怎么拼、放不下时怎么精简由侧栏自己定(quota-sidebar.sh 的 fit)。"""
     heads = [f"{pane} {pad(line)}" for pane, line in sorted(heads.items())]
-    todo = [f"{rank} {pad(line)}" for rank, line in zip(ranks, todo)]
-    sizes = [len(heads), len(machine), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
-    sizes = " ".join(str(x) for x in sizes)
-    body = "".join(pad(x) + "\n" for x in [c(LINE, "─" * W), *heads, *machine, *sum(blocks, []), *todo])
+    sizes = [len(heads), len(machine), min(2, len(machine)), len(todo), len(small)]
+    sizes = " ".join([str(x) for x in sizes] + [f"{len(b)}/{b.plain}/{1 + len(b.flat)}" for b in blocks])
+    body = "".join(pad(x) + "\n" for x in [c(LINE, "─" * W), *heads, *machine, *[x for b in blocks for x in [*b, *b.flat]],
+                                           *[f"{blink} {pad(line)}" for blink, line in [*todo, *small]]])
     return f"{now} {zlib.crc32((sizes + body).encode())} {sizes}\n{body}"
 
 
@@ -945,7 +979,7 @@ def once(folder):
     if folder:
         print(json.dumps(report(conf, machine, people, attention, table, talks, now), ensure_ascii=False))
         return
-    todo, _ = Attention.lines(table, talks, now)
+    todo = [line for _, line in Attention.lines(table, talks, now)[0]]
     sep = [c(LINE, "─" * W)]
     quota = sum(quota_blocks(conf, people, now), [])
     print("\n".join(pad(x) for x in machine.lines(conf) + sep + quota + (sep + todo if todo else [])))

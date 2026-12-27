@@ -42,7 +42,7 @@ for used, left, age, name in cases:
     conf["SIDEBAR_CLAUDE"] = name
     q.read_row = lambda path, n, a=age, u=used, r=reset: ([NOW - a, u, r, u, r, u, r] + [None] * 10)[:n] if "claude-usage-api" in path else None
     for block in q.quota_blocks(conf, q.accounts(conf, NOW), NOW):
-        for line in block:
+        for line in block + block.flat:
             check(f"已用 {used} 剩 {left} 旧 {age} 名字 {name}", line)
 
 # 对话名字也取极端值
@@ -50,7 +50,10 @@ Q = q.Attention
 for name, index, mark in itertools.product(["ops", "很长的中文窗口名字", "x" * 50, "🇹🇿旗", "锦书👀", "💁-R1", "", "a|b"], ["3", "12", "123", "Mb", "M"], ["", "\u00b9", "\u2079\u207a"]):
     for state, old in (("asking", 0), ("approval", 99999), ("your_turn", 10**7), ("your_turn", 700), ("working", 0), ("working", 99999), ("background", 500)):
         table = {"@1": q.Window(index, name, "s", 1)}
-        todo, _ = Q.lines(table, [q.Talk("claude", "s", "@1", "%1", state, NOW - old, False, 0, mark, "", "")], NOW)
+        todo, small = Q.lines(table, [q.Talk("claude", "s", "@1", "%1", state, NOW - old, False, 0, mark, "", "")], NOW)
+        todo = [line for _, line in todo]
+        if len(small) != 1 or q.width(small[0][1]) > W:
+            bad.append((f"精简对话 {index}", str(small), len(small)))
         if len(todo) != 1 or mark not in clean(todo[0]):
             bad.append((f"对话 {index}{name}{mark} {state}", str(todo), len(todo)))
         for line in todo:
@@ -82,13 +85,25 @@ for used, here, stale, want in ((50, 6, False, q.CLAUDE), (50, 5, False, q.TEXT)
 def talk(i, state, old, seen=False, asked=True):
     return q.Talk("claude", f"{i}-{old}", f"@{i}", f"%{i}", state, NOW - old, seen, 0, "", "", "", asked)
 table = {f"@{i}": q.Window(str(i), "w", "x", str(i)) for i in range(1, 10)}
-todo, ranks = Q.lines(table, [talk(1, "your_turn", 900, True), talk(2, "your_turn", 60), talk(3, "asking", 30), talk(4, "your_turn", 9000, asked=False),
+both = Q.lines(table, [talk(1, "your_turn", 900, True), talk(2, "your_turn", 60), talk(3, "asking", 30), talk(4, "your_turn", 9000, asked=False),
                               talk(5, "background", 10), talk(6, "working", 10), talk(6, "your_turn", 99, True), talk(2, "working", 500),
                               talk(7, "your_turn", 9999, True), talk(8, "your_turn", 2), talk(9, "unknown", 50)], NOW)
-got = [clean(x).split(":")[0].strip() for x in todo], ranks, [next(k for k in ("RED", "YELLOW", "DIM", "BLUE") if x.startswith(q.c(getattr(q, k), clean(x)[0]))) for x in todo]
-if got != (["\u25cf 1", "\u25cf 2", "? 3", "\u25cf 5", "\u25cf 6", "\u25cf 7", "\u25cf 8"], ["3", "1", "0", "6", "4b", "2", "5b"],
+(blinks, todo), (sblinks, small) = (tuple(zip(*x)) for x in both)
+got = [clean(x).split(":")[0].strip() for x in todo], [x[:2] for x in blinks], [next(k for k in ("RED", "YELLOW", "DIM", "BLUE") if x.startswith(q.c(getattr(q, k), clean(x)[0]))) for x in todo]
+if got != (["\u25cf 1", "\u25cf 2", "? 3", "\u25cf 5", "\u25cf 6", "\u25cf 7", "\u25cf 8"], ["-", "-", "-", "-", "2:", "-", "2:"],
            ["DIM", "YELLOW", "RED", "BLUE", "BLUE", "DIM", "BLUE"]):
     bad.append(("对话顺序", str(got), 0))
+# 精简成编号:一行 7 个,颜色照旧,在干活的给出闪在哪一格、亮暗各画什么;两位数直接写数字、放不下换行;别的会话用字母
+icon = lambda n: chr(0xF0C9E + 2 * n)
+if [clean(x) for x in small] != [" ".join(icon(n) for n in (1, 2, 3, 5, 6, 7, 8))] or not small[0].startswith(q.c(q.DIM, icon(1)) + " " + q.c(q.YELLOW, icon(2)) + " " + q.c(q.RED, icon(3))):
+    bad.append(("精简编号", str(small), 0))
+if clean(sblinks[0]).split(",") != [f"10:{icon(6)}:{chr(ord(icon(6)) + 1)}", f"14:{icon(8)}:{chr(ord(icon(8)) + 1)}"]:
+    bad.append(("精简编号闪哪几格", sblinks[0], 0))
+labels = [str(n) for n in range(1, 13)] + ["Ma", "Mm", "M"]
+rows = Q.lines({f"@{x}": q.Window(x, "w", "x", x) for x in labels}, [talk(x, "working", 10) for x in labels], NOW)[1]
+if [clean(x) for _, x in rows] != [" ".join(map(icon, range(1, 8))), f"{icon(8)} {icon(9)} 10 11 12 \U000f0bec", "\U000f0c10 M"] or clean(rows[1][0]).split(",")[2] != "6:10:10" \
+        or len(set(rows[1][0].split(",")[2].split(":")[1:])) != 2:
+    bad.append(("精简编号:两位数和字母", str(rows), 0))
 
 # 看没看过:十分钟内按过键的客户端,眼前的窗口才算在看;窗口名里有 | 也不错位
 import types

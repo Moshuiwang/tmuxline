@@ -6,30 +6,29 @@ chk() { if [ "$1" = "$2" ]; then echo "ok   $3"; else echo "FAIL $3: got '$1' wa
 
 eval "$(sed -n '/^fit() {/,/^}/p' "$ROOT/sidebar/quota-sidebar.sh")"
 bad=""; total=0
-for spec in "6/3 5/3 5/3 5/3" "1/1" "" "5/3 1/1 13/7" "5/3 5/3 5/3 5/3 5/3 5/3 5/3 5/3"; do for na in 0 1 2 7 11 31; do
-  sizes=($spec); nm=5; L=(head ---); for i in 1 2 3 4 5; do L+=("m$i"); done
-  for a in "${!sizes[@]}"; do for ((i = 1; i <= ${sizes[a]%/*}; i++)); do [ "$i" -le "${sizes[a]#*/}" ] && L+=("q$a") || L+=("t$a"); done; done
-  for ((i = 1; i <= na; i++)); do L+=("$((na - i)) a$i"); done
-  pm=0 pq=0 pt=0 pa=0
-  allq=0; allt=0; for x in $spec; do allq=$((allq + ${x#*/})); allt=$((allt + ${x%/*} - ${x#*/})); done
+for spec in "6/3/2 5/3/2 5/3/2 5/3/2" "1/1/1" "" "5/3/2 1/1/1 13/7/2" "5/3/2 5/3/2 5/3/2 5/3/2 5/3/2 5/3/2 5/3/2 5/3/2"; do for na in 0 1 2 7 11 31; do
+  sizes=($spec); nm=5; ns=2; nc=$(((na + 6) / 7)); L=(head --- m1 m2 w1 w2 w3)
+  for a in "${!sizes[@]}"; do IFS=/ read -r x y z <<< "${sizes[a]}"; L+=("n$a")
+    for ((i = 2; i <= x; i++)); do [ "$i" -le "$y" ] && L+=("q$a") || L+=("t$a"); done; for ((i = 2; i <= z; i++)); do L+=("p$a"); done; done
+  for ((i = 1; i <= na; i++)); do L+=("- a$i"); done; for ((i = 1; i <= nc; i++)); do L+=("- c$i"); done
+  prev=0
   for rows in $(seq 1 60); do
-    fit; total=$((total + 1)); m=0 q=0 t=0 a=0 more=0 who=""
-    for x in "${V[@]}"; do case $x in m*) m=$((m + 1)) ;; q*) q=$((q + 1)); [[ $who == *"$x "* ]] || who+="$x " ;; t*) t=$((t + 1)) ;; a*) a=$((a + 1)) ;; 还有*) more=${x//[^0-9]/}; [ $((${#x} + 3)) = 14 ] && [[ $x == "还有 $more 个"* ]] || bad+=" 还有几个那行不是 14 格:$x" ;; esac; done
+    fit; total=$((total + 1)); m=0 w=0 u=0 q=0 t=0 p=0 a=0 c=0 who=""
+    for x in "${V[@]}"; do case $x in m*) m=$((m + 1)) ;; w*) w=$((w + 1)) ;; n*) u=$((u + 1)); who+=${x#n} ;; q*) q=$((q + 1)) ;; t*) t=$((t + 1)) ;; p*) p=$((p + 1)) ;; a*) a=$((a + 1)) ;; c*) c=$((c + 1)) ;; esac; done
     id="$spec|$na|高$rows"
     [ "${#V[@]}" -le "$rows" ] || bad+=" 超高:$id"
-    [ "$m" = $((rows < 5 ? rows : 5)) ] || bad+=" 服务器状态少了:$id"
-    [ "$t" = 0 ] || [ "$q" = "$allq" ] || bad+=" 账号没留全却还画标尺:$id"
-    k=0; for x in $who; do [ "$x" = "q$k" ] || bad+=" 先去掉的不是最后一个账号:$id"; k=$((k + 1)); done
-    # 标尺也是从最后一个账号起去掉:留着的应当是从第一个数起连续的
-    k=0; for x in $(printf '%s\n' "${V[@]}" | grep '^t' | uniq); do while [ "t$k" != "$x" ] && [ "${sizes[k]%/*}" = "${sizes[k]#*/}" ]; do k=$((k + 1)); done; [ "$x" = "t$k" ] || bad+=" 先去掉的不是最后一条标尺:$id"; k=$((k + 1)); done
-    [ $((a + more)) = 0 ] || { [ "$q" = "$allq" ] && [ "$t" = "$allt" ]; } || bad+=" 账号没放全却列了对话:$id"
-    [ $((a + more)) = 0 ] || [ $((a + more)) = "$na" ] || bad+=" 还有几个数不对:$id"
-    [ "$m" -ge "$pm" ] && [ "$q" -ge "$pq" ] && [ "$t" -ge "$pt" ] && [ "$a" -ge "$pa" ] || bad+=" 变高反而少了:$id"
-    pm=$m pq=$q pt=$t pa=$a
+    [ "$m" = $((rows < 2 ? rows : 2)) ] || bad+=" 服务器少了:$id"
+    [ "$who" = "$(seq -s '' 0 $((u - 1)) 2>/dev/null)" ] || bad+=" 先去掉的不是最后一个账号:$id"
+    [ $((a + c)) = 0 ] || { [ "$u" = "${#sizes[@]}" ] && { [ "$a" = "$na" ] || [ "$c" = "$nc" ]; }; } || bad+=" 还有会话时别的却没放全:$id"
+    [ $((p * (q + t))) = 0 ] || bad+=" 有的账号精简有的没有:$id"
+    # 压的次序:网络没了,额度必须已压到底;额度去了标尺,会话必须已是编号(省不出地方的除外)
+    [ "$w" = 3 ] || [ $((q + t)) = 0 ] || bad+=" 额度没压到底就去了网络:$id"
+    [ $((p)) = 0 ] && [ "$w" = 3 ] || [ "$a" = 0 ] || [ "$nc" -ge "$na" ] || bad+=" 会话没压就压别的:$id"
+    now=$((m + 10 * w + 100 * u + 1000 * (q + t) + 10000 * a + 500 * c)); [ "$now" -ge "$prev" ] || [ "$a" -gt 0 ] || bad+=" 变高反而少了:$id"; prev=$now
   done
   [ "$a" = "$na" ] || [ "$na" = 31 ] || [ "${#sizes[@]}" = 8 ] || bad+=" 够高却没放全:$id"
 done; done
-chk "$bad" "" "高度 1–60 行 $total 种组合:不超高,先舍对话、再舍标尺、再舍账号,服务器状态最后"
+chk "$bad" "" "高度 1–60 行 $total 种组合:不超高,先压会话、再压额度、再压服务器,压完不够才整块去掉"
 
 sed "s#~/.claude/tmux-claude-[a-z]*.sh#/dev/null#g; s#~/.claude/#$ROOT/claude/#g" "$ROOT/claude/tmux-status-extra.conf" > "$TMP/extra.conf"
 sed "s#~/.claude/tmux-claude-[a-z]*.sh#/dev/null#g" "$ROOT/claude/tmux-status-stage-section.conf" > "$TMP/stage.conf"
