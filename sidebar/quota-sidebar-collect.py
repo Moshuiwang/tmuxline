@@ -46,6 +46,7 @@ RESET = "\033[0m"
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#585b70"   # LINE 与 quota-sidebar.sh 的边框同色
 DOT = "#585b70"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
+TEAL = "#94e2d5"   # 后台命令个数:名字可能是蓝的,用另一种颜色分开
 FAINT = "#45597d"   # 没有空心图标的编号,闪的时候换成这个暗蓝
 BLUE = "#89b4fa"   # 在干活的点,与 quota-sidebar.sh 里闪的那个同色
 CLAUDE, CODEX, AGY = "#fab387", "#89b4fa", "#cba6f7"   # AGY 用紫色,与底部一致;绿色只留给「正常」
@@ -482,13 +483,16 @@ PANE_FORMAT = "P|" + "|".join(("#{window_id}", "#{session_id}", "#{window_index}
                                "#{s/[|]/ /:session_name}", "#{window_name}"))   # 与 Pane 逐项对应;名字放最后,里面可以有 |
 Window = collections.namedtuple("Window", "label name session index")
 # state:working 在干活 / background 说完了、后台命令或子代理还在跑 / asking 在问你 / approval 等你批准 / your_turn 说完了轮到你 / unknown
-Talk = collections.namedtuple("Talk", "agent id window pane state since seen subagents mark title cwd asked renamed shells", defaults=[True, None, 0])   # asked=False:刚打开,还没提过问;renamed:标题是人用 /rename 起的,什么时候;自动起的为 None;shells:说完后还有几条后台命令在跑
+Talk = collections.namedtuple("Talk", "agent id window pane state since seen subagents mark title cwd asked renamed shells", defaults=[True, None, 0])   # asked=False:刚打开,还没提过问;renamed:标题是人用 /rename 起的,什么时候;自动起的为 None;shells:有几条后台命令在跑
 SHELL_WAIT = 600   # 后台命令自己跑满这么久还没停就算常驻的(监听之类一直不会停),不再等它,当作轮到你
 UPTIME = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)   # 开机时刻
 
 
+SHELL_LONG = 120   # 在干活时,跑满这么久的命令才算后台的:前台命令默认最多等 2 分钟,到点自动转后台
+
+
 def shells(pid):
-    """这个 Claude 还在跑的后台命令各是什么时候启动的。只在它说完后问:在干活时前台命令长得一样。
+    """这个 Claude 还在跑的后台命令各是什么时候启动的。在干活时前台命令长得一样,由调用处按跑了多久来分。
     认法:它的子进程里,输出写进 …/tasks/<编号>.output 的。认不出(Claude 改了写法)就是空的。"""
     out = []
     for task in glob.glob(f"/proc/{pid}/task/*/children"):
@@ -630,7 +634,9 @@ class Attention:
             if wid in looking:
                 changed |= self.seen.get(sid, 0) < at
                 self.seen[sid] = now
-            back = shells(pid) if status == "shell" else []
+            back = shells(pid) if status in ("shell", "busy", "waiting") else []
+            if status != "shell":
+                back = [x for x in back if now - x >= SHELL_LONG]
             if status == "waiting":
                 state = "approval" if re.search("permission|sandbox|worker", why) else "asking"
             elif status == "busy":
@@ -657,7 +663,7 @@ class Attention:
     @staticmethod
     def lines(table, talks, now):
         """侧栏上的对话,给两种画法:(每个对话一行, 精简成编号的几行),都按窗口编号排。只画 Claude;一个窗口里有几个对话就写最要紧的那个。
-        每行是 (哪几格要闪, 内容)。颜色:红 卡住,黄 没看过,灰 看过,蓝 在干活、后台还在跑。
+        每行是 (哪几格要闪, 内容)。编号和名字一起上色,在干活的只闪编号:红 卡住(在问你、等批准),黄 没看过,灰 看过,蓝 在干活、后台还在跑。
         要闪的写成 列:亮时:暗时,几处用逗号隔开,没有就是 -;列从边框算起,第一格是 2。"""
         best, marks, backs = {}, {}, {}
         for x in talks:
@@ -668,22 +674,25 @@ class Attention:
             level = {"asking": 0, "approval": 0, "working": 2, "background": 3}.get(x.state, 4 if x.seen else 1)
             if x.state == "your_turn" and now - x.since < 5:
                 level = 2   # 刚停下先当还在干活,接着又动起来时点不来回变
-            best[x.window] = min(best.get(x.window, (9,)), (level, x.since, "!" if x.state == "approval" else "?" if level == 0 else "\u25cf"))
+            best[x.window] = min(best.get(x.window, (9,)), (level, x.since))
         order = list(table)
+        shown = sorted(best, key=order.index)
+        col = max((width(badge(table[wid].label)[0]) for wid in shown), default=0)   # 编号这一列多宽:有两位数时名字也对齐
         out, cells = [], []
-        for wid in sorted(best, key=order.index):
-            (level, at, dot), (label, name) = best[wid], table[wid][:2]
+        for wid in shown:
+            (level, at), (label, name) = best[wid], table[wid][:2]
+            color, loud = (RED, YELLOW, BLUE, BLUE, DIM)[level], bold if level < 2 else str   # 要人管的加粗
             age, mark = ago(int(now - at)).rstrip("前"), marks[wid]
             back = "" if not backs[wid] else chr(0x2080 + backs[wid]) if backs[wid] < 10 else "\u2089\u208a"   # 右下角:几条后台命令
-            room = W - 4 - width(label) - width(age) - width(mark)
+            room = W - col - 2 - width(age) - width(mark)
             if room - width(back) < 1:   # 实在没地方:先舍右下角的
                 back = ""
             name = cut(name, room - width(back))
-            color = (RED, YELLOW, BLUE, BLUE, DIM)[level]
-            line = ends(c(color, dot) + " " + c(MUTED, label + ":") + c(TEXT, name) + (c(AGY, mark) if mark else "") + (c(BLUE, back) if back else ""), c(DIM, age))
-            out.append((f"2:{c(BLUE, dot)}:{c(BLUE, chr(0x25cb))}" if level == 2 else "-", line))
             on, off = badge(label)
-            cells.append((width(on), c(color, on), c(color if on != off else FAINT, off) if level == 2 else None))
+            small_on, small_off = c(color, on), c(color if on != off else FAINT, off)
+            line = ends(loud(small_on) + " " * (col - width(on) + 1) + loud(c(color, name)) + (c(AGY, mark) if mark else "") + (c(TEAL, back) if back else ""), c(DIM, age))
+            out.append((f"2:{small_on}:{small_off}" if level == 2 else "-", line))
+            cells.append((width(on), small_on, small_off if level == 2 else None))
         small, used = [], W
         for size, on, off in cells:
             if used + size > W:

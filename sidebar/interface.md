@@ -62,7 +62,7 @@ claude: 5h 剩88% 2h10m后重置(12-24 21:04 UTC+8); 7d 剩12% 2d4h后重置(12-
 | `asked` | 提过问没有。`false` = 刚打开的空对话，不算在等人 |
 | `since`、`seconds` | 从什么时候起是这个状态、多久了 |
 | `subagents` | 在跑的子代理个数（钩子记的，只有 Claude） |
-| `background_commands` | 说完后还有几条后台命令在跑；在干活时不数，为 0 |
+| `background_commands` | 有几条后台命令在跑；在干活时只数跑满 2 分钟的 |
 | `label` | 侧栏上的编号，`7` 或 `Ma` |
 | `tmux_session`、`window_index`、`window_name`、`window_id`、`pane_id` | 在 tmux 的哪里。操作时用 `pane_id`，名字会变 |
 | `session_id`、`title`、`cwd` | Claude 的会话号、标题、所在目录 |
