@@ -89,9 +89,9 @@ both = Q.lines(table, [talk(1, "your_turn", 900, True), talk(2, "your_turn", 60)
                               talk(5, "background", 10), talk(6, "working", 10), talk(6, "your_turn", 99, True), talk(2, "working", 500),
                               talk(7, "your_turn", 9999, True), talk(8, "your_turn", 2), talk(9, "unknown", 50)], NOW)
 (blinks, todo), (sblinks, small) = (tuple(zip(*x)) for x in both)
-got = [clean(x).split(":")[0].strip() for x in todo], [x[:2] for x in blinks], [next(k for k in ("RED", "YELLOW", "DIM", "BLUE") if x.startswith(q.c(getattr(q, k), clean(x)[0]))) for x in todo]
-if got != (["\u25cf 1", "\u25cf 2", "? 3", "\u25cf 5", "\u25cf 6", "\u25cf 7", "\u25cf 8"], ["-", "-", "-", "-", "2:", "-", "2:"],
-           ["DIM", "YELLOW", "RED", "BLUE", "BLUE", "DIM", "BLUE"]):
+got = [clean(x)[:3] for x in todo], [x[:2] for x in blinks], [next(k for k in ("RED", "YELLOW", "DIM", "BLUE") if x.replace("\033[1m", "").startswith(q.c(getattr(q, k), clean(x)[0]) + " " + q.c(getattr(q, k), "w"))) for x in todo], [x.count("\033[1m") for x in todo]
+if got != ([chr(0xF0C9E + 2 * n) + " w" for n in (1, 2, 3, 5, 6, 7, 8)], ["-", "-", "-", "-", "2:", "-", "2:"],
+           ["DIM", "YELLOW", "RED", "BLUE", "BLUE", "DIM", "BLUE"], [0, 2, 2, 0, 0, 0, 0]):
     bad.append(("对话顺序", str(got), 0))
 # 精简成编号:一行 7 个,颜色照旧,在干活的给出闪在哪一格、亮暗各画什么;两位数直接写数字、放不下换行;别的会话用字母
 icon = lambda n: chr(0xF0C9E + 2 * n)
@@ -100,7 +100,9 @@ if [clean(x) for x in small] != [" ".join(icon(n) for n in (1, 2, 3, 5, 6, 7, 8)
 if clean(sblinks[0]).split(",") != [f"10:{icon(6)}:{chr(ord(icon(6)) + 1)}", f"14:{icon(8)}:{chr(ord(icon(8)) + 1)}"]:
     bad.append(("精简编号闪哪几格", sblinks[0], 0))
 labels = [str(n) for n in range(1, 13)] + ["Ma", "Mm", "M"]
-rows = Q.lines({f"@{x}": q.Window(x, "w", "x", x) for x in labels}, [talk(x, "working", 10) for x in labels], NOW)[1]
+full, rows = Q.lines({f"@{x}": q.Window(x, "w", "x", x) for x in labels}, [talk(x, "working", 10) for x in labels], NOW)
+if {clean(x).index("w") for _, x in full} != {3}:
+    bad.append(("有两位数时名字要对齐", str([clean(x) for _, x in full]), 0))
 if [clean(x) for _, x in rows] != [" ".join(map(icon, range(1, 8))), f"{icon(8)} {icon(9)} 10 11 12 \U000f0bec", "\U000f0c10 M"] or clean(rows[1][0]).split(",")[2] != "6:10:10" \
         or len(set(rows[1][0].split(",")[2].split(":")[1:])) != 2:
     bad.append(("精简编号:两位数和字母", str(rows), 0))
