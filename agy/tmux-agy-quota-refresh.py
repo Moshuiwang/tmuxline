@@ -35,7 +35,7 @@ CACHE_FILE = STATE_DIR / "tmux-agy-usage.dat"
 HISTORY_FILE = STATE_DIR / "tmux-agy-usage-5h.hist"
 WEEK_HISTORY_FILE = STATE_DIR / "tmux-agy-usage-7d.hist"
 
-FETCH_TIMEOUT = 12.0
+FETCH_TIMEOUT = 30.0     # agy 每次都要启动整套程序,平时约 6 秒,机器忙时超过 12 秒
 WEEK = 604800
 RATE24_WIN = 21600       # 与 claude/tmux-claude-usage-rate.sh 一致(6h 燃速窗口)
 RATE24_MIN_SPAN = 10800  # 至少跨 3h 才算燃速
