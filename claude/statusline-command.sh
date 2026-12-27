@@ -2,8 +2,8 @@
 # Claude Code statusLine
 #
 # 单行：模型 | 思考深度 | 上下文占比 | user@host:路径 (git 分支)
-# 5h/7d 用量不再在这里显示（tmux 状态条已有，见 ~/.claude/tmux-claude-usage.sh），
-# 但仍在末尾转发写入数据文件供 tmux 渲染。
+# 5h/7d 用量不再在这里显示（额度侧栏已有，见仓库 sidebar/），
+# 但仍在末尾转发写入数据文件，接口查不到时侧栏用它。
 #
 # 字段路径按本机实际输入 JSON 核对过（2026-08-02，Claude Code 2.1.220）：
 #   .model.display_name          模型名
@@ -90,8 +90,8 @@ for seg in "${segments[@]}"; do
 done
 printf '%s\n' "$out"
 
-# --- 顺手把账号用量转发给 tmux 状态条 ---
-# tmux 侧由 ~/.claude/tmux-claude-usage.sh 读取渲染(status-right 里)。
+# --- 顺手把账号用量存一份给额度侧栏 ---
+# 官方接口的数据过期时,sidebar/quota-sidebar-collect.py 改用这份。
 # 账号用量是账号级数据,与终端无关,所以不管本会话在不在 tmux 里都写。
 # 写临时文件再 mv,避免 tmux 读到半行。
 h5p=$(get '.rate_limits.five_hour.used_percentage // empty')

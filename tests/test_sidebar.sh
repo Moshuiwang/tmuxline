@@ -31,8 +31,8 @@ source-file $TMP/stage.conf
 source-file $TMP/extra.conf
 source-file $ROOT/sidebar/quota-sidebar.conf
 C
-# 状态栏里的额度脚本换成只报参数的假脚本:否则会在测试里真的去查额度接口
-printf '#!/bin/bash\n[ "$1" = poll ] || echo "<$1>"; echo "$1" >> %s/called\n' "$TMP" > "$TMP/fake.sh"
+# 状态栏里查额度的脚本换成只报参数的假脚本:否则会在测试里真的去查额度接口
+printf '#!/bin/bash\necho "$1" >> %s/called\n' "$TMP" > "$TMP/fake.sh"
 sed "s#~/.claude/tmux-claude-usage.sh#$TMP/fake.sh#g" "$ROOT/claude/tmux-status-stage-section.conf" > "$TMP/stage.conf"   # 这份先载入,也要换,否则画到一半会真查
 sed "s#~/.claude/tmux-claude-usage.sh#$TMP/fake.sh#g; s#~/.claude/#$ROOT/claude/#g" "$ROOT/claude/tmux-status-extra.conf" > "$TMP/extra.conf"
 api() { bash "$ROOT/sidebar/quota-sidebar.sh" status | jq -r "$1"; }
@@ -52,7 +52,7 @@ up=$(bash "$ROOT/claude/tmux-uptime.sh"); first() { box | head -n1; }
 wait_for first "╭ A ─────── $up ╮" "标题嵌在上边框:会话名和开机多久"
 foot() { box | tail -n1; }; clock() { [ "$(foot)" = "╰── $(TZ=UTC date +%H:%M) UTC ─╯" ]; echo $?; }
 wait_for clock 0 "下边框在最底,右边是本机现在几点和时区(不看配置的时区)"
-chk "$(box | grep -c '^├─ 额度 UTC+8 ─┤$') $(box | grep -c '会话 ────┤$')" "1 0" "额度有标题,带重置时刻的时区;没有对话时不写会话标题"
+chk "$(box | grep -c '^├──── 额度 ────┤$') $(box | grep -c '会话 ────┤$')" "1 0" "额度有标题;没有对话时不写会话标题"
 chk "$(box | sed '1d;$d' | grep -vc '^[│├].*[│┤]$')" 0 "左右边框每行都有"
 $T rename-session -t A "改名"; wait_for first "╭ 改名 ──── $up ╮" "会话改名跟着变"
 $T rename-session -t 改名 "名字特别长的会话abc"; wait_for first "╭ 名字特别  $up ╮" "会话名太长:截短,开机时长还在"
@@ -78,15 +78,12 @@ $T resize-pane -Z -t A:w1; wait_for st "" "放大:两行"
 $T resize-pane -Z -t A:w1; wait_for st on "缩回:一行"
 $T set -pu -t A:w2.1 @claude_state ';' set -pu -t A:w2.1 @claude_age ';' set -pu -t A:w2.1 @claude_sub_mark
 chk "$($T display -p -t A:w1 '#{E:@tab}')" "1:w1" "标签不多出分屏数"
-bar() { $U capture-pane -p -t o | tail -n2 | grep -o '<[a-z]*>' | tr '\n' ' '; }
-wait_for bar "" "自动:开着侧栏,底部额度隐藏"
-: > "$TMP/called"; sleep 2.5; chk "$(sort -u "$TMP/called" | tr '\n' ' ')" "poll " "隐藏时额度照样查"
-$T select-window -t A:w2; wait_for bar "<top> <bottom> " "自动:切到没开侧栏的窗口,底部额度出现"; $T select-window -t A:w1
-$T resize-pane -Z -t A:w1.1; wait_for bar "<top> <bottom> " "自动:放大时底部额度出现"; $T resize-pane -Z -t A:w1.1
-key u; wait_for bar "<top> <bottom> " "一直显示:侧栏和底部都有"
-key u; $T select-window -t A:w2; wait_for bar "" "一直不显示:没开侧栏也没有"
-$T set -gu @quota_bar; $T run-shell '#{@quota_sidebar_cmd} init'; chk "$($T show -gv @quota_bar)" off "重载后记得是哪一档"
-key u; chk "$(sleep 0.5; cat "$TMP/state/bar")" auto "再按回到自动"; $T select-window -t A:w1
+# 底部不显示额度,但三种情况都要照常查(侧栏的数字靠它)
+asks() { : > "$TMP/called"; sleep 2.5; sort -u "$TMP/called" | tr '\n' ' '; }
+chk "$(asks)" "poll " "开着侧栏:只查额度"
+$T select-window -t A:w2; chk "$(asks)" "poll " "没开侧栏:只查额度"; $T select-window -t A:w1
+$T resize-pane -Z -t A:w1.1; chk "$(asks)" "poll " "放大时:只查额度"; $T resize-pane -Z -t A:w1.1; wait_for st on "缩回来又是一行"
+chk "$($T list-keys -T prefix | grep -c 'quota_sidebar_cmd} bar')" 0 "没有换档键了"
 else
 # 要你管的对话:用假的会话文件,进程号借测试分屏里的 shell(它的 TMUX 就是测试服务端)
 ses() { # $1=窗口 $2=状态 $3=等什么 $4=几秒前

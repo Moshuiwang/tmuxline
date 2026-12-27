@@ -12,7 +12,7 @@
 
 - 名字 `quota-sidebar`，放在本仓库 `sidebar/`；ops 仓库只留一个链接。
 - 今日 token 第一版不放；以后要放只算本机的。
-- 重置时刻按北京时间显示，读 `~/.claude/tmuxline.conf` 的 `TIMEZONE`；右下角的钟用本机时区（2026-12-27 改）。
+- 侧栏写离重置还有多久；具体时刻用 `quota-sidebar quota` 查，按 `~/.claude/tmuxline.conf` 的 `TIMEZONE`（北京时间）写。右下角的钟用本机时区（2026-12-27 改）。
 - 先看演示，再装到正在用的环境（12-24 已看过并同意部署）。
 
 ## 和 aiusage 的关系
@@ -23,12 +23,12 @@ aiusage 汇总所有电脑、所有账号的用量，在 Mac 菜单栏和 iPhone
 
 | 内容 | 来源 | 开销 |
 | --- | --- | --- |
-| 额度、重置时间 | 状态栏每 5 分钟写好的缓存，见下 | 读文件，几乎为零 |
+| 额度、重置时间 | 状态栏每 5 分钟触发查询写好的缓存，见下 | 读文件，几乎为零 |
 | CPU、内存、硬盘、温度 | `/proc/stat`、`/proc/meminfo`、`statvfs`、`/sys/class/hwmon/hwmon0/temp1_input` | 几乎为零 |
 | 延迟 | 北京：ping 自己的机器；对 `1.1.1.1` 建一次连接约 7 ms，多半只测到就近节点，不代表整条国际线路。监控程序测国际网的做法见 ops 仓库 `projects/fleet-btop/tools/fleet-resource-sample` 的 `internet_ms` | 小 |
 | 今日 token | `~/ai-usage-widget-releases/current/src/ai_usage_widget/` 的 `mswusage_claude`、`mswusage_codex`、`mswusage_antigravity` | 见下 |
 
-缓存文件的列（时刻都是 epoch 秒，缺的写 `-`；列的含义以 `claude/tmux-claude-usage.sh` 的读取处为准）：
+缓存文件的列（时刻都是 epoch 秒，缺的写 `-`；列的含义以 `quota-sidebar-collect.py` 的 `accounts` 为准）：
 
 - Claude `~/.claude/tmux-claude-usage-api.dat`：更新时刻、5h%、5h 重置、7d%、7d 重置、Fable%、Fable 重置……
 - Codex 两个账号 `~/.local/state/tmux-codex-quota{,-2}/tmux-codex-usage.dat`：更新时刻、5h%、5h 重置、7d%、7d 重置……
