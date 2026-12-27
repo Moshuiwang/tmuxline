@@ -4,14 +4,12 @@
 #   toggle <窗口>   只开或关这个窗口,并记住
 #   all             全部打开 / 全部关掉;打开后新建窗口自动带上
 #   sync [窗口]     按「该不该有、放不放得下」补上、收起、把宽度调回原宽;不带窗口 = 全部
-#   bar             底部状态栏的额度换一档:自动(当前窗口开着侧栏就隐藏)→ 一直显示 → 一直不显示
 #   go <字母> <客户端>  跳到侧栏里编号 M<字母> 的窗口(在别的会话里)
 #   quota [账号]、talks [all|编号]、host   给 AI 读的短查询,纯文字;status 是全部内容的 JSON,给脚本用。说明见 sidebar/interface.md
 #   width <窗口>    侧栏被拖宽拖窄了就调回原宽
 #   line            按各会话当前窗口开没开侧栏,把底部改成一行或两行,并算一行时标签该缩到第几档
-#   init            载入配置时把记住的那一档写回 tmux
 #   gone [窗口]     有分屏没了:只剩侧栏就一起关;侧栏被手动关掉就记住
-# 记在哪:窗口变量 @quota_sidebar=on/off(单独定过的,断电恢复靠存档带回);全部开关在 $STATE/all(1 或 0);底部额度那一档在 $STATE/bar。
+# 记在哪:窗口变量 @quota_sidebar=on/off(单独定过的,断电恢复靠存档带回);全部开关在 $STATE/all(1 或 0)。
 # 测试用环境变量:QUOTA_SIDEBAR_STATE、QUOTA_SIDEBAR_RUN 换目录。
 set -u
 umask 077   # 运行目录和里面的文件只给自己看
@@ -66,7 +64,7 @@ fit() {
   V=("${L[@]:2:nm < rows ? nm : rows}"); at=$((2 + nm))
   for ((i = 0; i < n; i++)); do
     if [ "${keep[i]}" -gt 0 ]; then
-      if [ "$used" = 0 ]; then V+=("${L[1]}额度${zone:+ $zone}"); used=1; fi
+      if [ "$used" = 0 ]; then V+=("${L[1]}额度"); used=1; fi
       V+=("${L[@]:at:keep[i]}")
     fi
     at=$((at + ${sizes[i]%/*}))
@@ -105,7 +103,7 @@ show_pane() {
   stty -echo 2>/dev/null
   printf '\033[?25l\033[?7l\033[2J'
   local last="" resized=1 rows=24 started=0 i body out head sum shown="" at nh nm na spec dot=●
-  local own="" foot="" zone="" title tag left right T=$'\033[38;2;127;132;156m' full=24 B=$'\033[38;2;88;91;112m' N=$'\033[0m' flat="──────────────"
+  local own="" foot="" title T=$'\033[38;2;127;132;156m' full=24 B=$'\033[38;2;88;91;112m' N=$'\033[0m' flat="──────────────"
   local -a L V sizes blink
   while :; do
     head=; [ -r "$RUN/frame" ] && read -r head < "$RUN/frame"
@@ -127,10 +125,10 @@ show_pane() {
     else
       mapfile -t L < "$RUN/frame"
       read -r at shown nh nm na spec <<< "${L[0]}"
-      # 开头那几行里只留自己的(会话名),嵌进上边框;clock 那行是现在几点,嵌进下边框;zone 那行是重置时刻的时区,写在「额度」后面
-      own=; foot=; zone=
+      # 开头那几行里只留自己的(会话名),嵌进上边框;clock 那行是现在几点,嵌进下边框
+      own=; foot=
       for ((i = 2; i < 2 + nh; i++)); do
-        case ${L[i]%% *} in clock) foot=${L[i]#* } ;; zone) read -r _ zone <<< "${L[i]}" ;; "${TMUX_PANE:-}") own=${L[i]#* } ;; esac
+        case ${L[i]%% *} in clock) foot=${L[i]#* } ;; "${TMUX_PANE:-}") own=${L[i]#* } ;; esac
       done
       L=("${L[@]:0:2}" "${L[@]:2+nh}")
       read -ra sizes <<< "$spec"; fit
@@ -143,10 +141,8 @@ show_pane() {
       for ((i = 0; i < rows; i++)); do
         out+=$'\033['"$((i + 2));1H"
         if [ "$i" -ge ${#V[@]} ]; then out+="$B│              │$N"
-        elif [ -n "${L[1]:-}" ] && [[ ${V[i]} == "${L[1]}"* ]]; then   # 分隔线后面跟着这一段的标题(两个汉字,后面可以带一小段英文数字),居中嵌进线里
-          title=${V[i]#"${L[1]}"}; tag=${title#* }; [ "$tag" = "$title" ] && tag= || tag=" $tag"
-          left=$(((8 - ${#tag}) / 2)); printf -v right '%*s' $((8 - ${#tag} - left)) ''; printf -v left '%*s' "$left" ''
-          out+="$B├${left// /─} $T$title$B ${right// /─}┤$N"
+        elif [ -n "${L[1]:-}" ] && [[ ${V[i]} == "${L[1]}"* ]]; then   # 分隔线后面跟着这一段的标题(两个汉字),居中嵌进线里
+          title=${V[i]#"${L[1]}"}; out+="$B├──── $T$title$B ────┤$N"
         else out+="$B│$N${V[i]}$B│$N"; fi
       done
       out+=$'\033['"$((rows + 2));1H$B╰${foot:-$flat}$B╯$N"
@@ -174,7 +170,7 @@ usage() {
   quota-sidebar talks          在等人的对话;talks all 全部;talks 7 只看 7 号,带标题和目录
   quota-sidebar host           机器和网络
   quota-sidebar status         以上全部,JSON,很长,给脚本用
-侧栏自己用的(会改画面):pane、toggle、all、bar、width、line、go、init、sync、gone
+侧栏自己用的(会改画面):pane、toggle、all、width、line、go、sync、gone
 U
 }
 JQ='def t: if . == null then "?" elif . < 60 then "\(.)s" elif . < 3600 then "\(./60|floor)m" elif . < 86400 then "\(./3600|floor)h\(.%3600/60|floor)m" else "\(./86400|floor)d\(.%86400/3600|floor)h" end;
@@ -188,7 +184,7 @@ case ${1:-} in
   quota)
     jq -er --arg id "${2:-}" "$JQ"' [.accounts[] | select($id == "" or .id == $id)] | if length == 0 then empty else .[] end
       | "\(.id)\(if .updated_at == null then ": 没有数据" else (if .stale then "(旧数据,\(.age_seconds|t)前)" else "" end) + ": " + ([.limits[]
-        | if .reset_passed then "\(.id) 过了重置时刻,用量未知" elif .not_started then "\(.id) 剩\(.remaining_percent|p) 没开始计时" else "\(.id) 剩\(.remaining_percent|p)" + (if .resets_in_seconds then " \(.resets_in_seconds|t)后重置" else "" end) end] | join("; ")) end)"' <<< "$j" ||
+        | if .reset_passed then "\(.id) 过了重置时刻,用量未知" elif .not_started then "\(.id) 剩\(.remaining_percent|p) 没开始计时" else "\(.id) 剩\(.remaining_percent|p)" + (if .resets_in_seconds then " \(.resets_in_seconds|t)后重置" + (if .resets_at_text then "(\(.resets_at_text))" else "" end) else "" end) end] | join("; ")) end)"' <<< "$j" ||
       { echo "没有这个账号:${2:-}" >&2; exit 1; }
     exit 0 ;;
   talks)
@@ -216,7 +212,6 @@ exec 9>"$RUN/tmux-${spid:-0}.lock"; flock -w 10 9 || exit 1   # 几个 hook 同�
 case ${1:-} in sync|gone|width) [ -n "$(find "$STATE/pause" -mmin -2 2>/dev/null)" ] && exit 0 ;; esac
 
 all_on() { local v=0; [ -r "$STATE/all" ] && read -r v < "$STATE/all"; [ "$v" = 1 ]; }
-bar_mode() { local v=""; [ -r "$STATE/bar" ] && read -r v < "$STATE/bar"; case $v in on|off) echo "$v" ;; *) echo auto ;; esac; }
 wanted() { # $1=窗口变量
   case $1 in on) return 0 ;; off) return 1 ;; *) all_on ;; esac
 }
@@ -282,14 +277,6 @@ case ${1:-} in
   go)
     to=$(sed -n "s/^${2//[^a-m]/} //p" "$RUN/jump" 2>/dev/null | head -n1)
     { [ -n "$to" ] && $T switch-client -c "${3:-}" -t "$to" 2>/dev/null; } || $T display-message "没有 M$2 这个窗口" ;;
-  init) $T set -g @quota_bar "$(bar_mode)" ;;
-  bar)
-    case $(bar_mode) in
-      auto) v=on; msg="底部额度:一直显示" ;;
-      on)   v=off; msg="底部额度:一直不显示" ;;
-      *)    v=auto; msg="底部额度:自动(当前窗口开着侧栏就隐藏)" ;;
-    esac
-    echo "$v" > "$STATE/bar"; $T set -g @quota_bar "$v" ';' display-message "$msg" ;;
   gone)
     # 关分屏的 hook 说不清关的是哪个窗口的(分屏已经没了),不带窗口就全看一遍
     for w in ${2:-$($T list-windows -a -F '#{window_id}' | sort -u)}; do

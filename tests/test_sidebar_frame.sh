@@ -28,12 +28,13 @@ echo "$NOW - - 15 1798652582 - -" > "$TMP/x/tmux-codex-usage.dat"
 echo "$NOW - - 60 1798460244 - - 30 1798460244 - - - - - -" > "$TMP/a/tmux-agy-usage.dat"
 chk "$(once | sed '1,/─/d' | grep '^[•·∣]*[3-9A-Z][A-Za-z][•·∣]*$' | tr -d '•·∣\n')" "5h7dFa7d5h7d3pGm" "限额条数可以多可以少"
 data
-chk "$(grep -oE '[0-9]+% +[A-Z][a-z][0-9:]+$' <<< "$out" | tr -s ' ' | tr '\n' '|')" "85% Su02:00|15% Th01:43|31% Su06:03|30% Mo20:17|" "周额度写哪天几点重置(两个字母的星期)"
+chk "$(grep -oE '[0-9]+% +[0-9]+d[0-9]+h$' <<< "$out" | tr -s ' ' | tr '\n' '|')" "85% 2d7h|15% 6d6h|31% 2d11h|30% 4d1h|" "周额度写还剩几天几小时"
 chk "$(grep -oE '[0-9]+h[0-9]+m$|[0-9]+m$' <<< "$out" | tr '\n' ' ')" "6m 1h32m 3h42m " "5 小时额度写还剩多久"
-for at in "1798110000:Th19:00" "1798130000:Fr00:33" "1798652582:Th01:43"; do
-  echo "$NOW - - 50 ${at%%:*} - - - - - -" > "$TMP/c/tmux-claude-usage-api.dat"
-  chk "$(once | sed '1,/─/d' | grep -m1 ' 50% ' | grep -oE '[^ ]+$')" "${at#*:}" "重置时刻写法 ${at#*:}"
+for left in 10:1m 1500:25m 3569:59m 3570:1h0m 5100:1h25m 86369:23h59m 86370:1d0h 302400:3d12h 604800:7d0h; do
+  echo "$NOW - - 50 $((NOW + ${left%%:*})) - - - - - -" > "$TMP/c/tmux-claude-usage-api.dat"
+  chk "$(once | sed '1,/─/d' | grep -m1 ' 50% ' | grep -oE '[^ ]+$')" "${left#*:}" "剩 ${left%%:*} 秒写成 ${left#*:}"
 done; data
+chk "$(TMUX_CLAUDE_NOW=$NOW python3 "$ROOT/sidebar/quota-sidebar-collect.py" --json "$TMP" | jq -r '.accounts[0].limits[1].resets_at_text, .accounts[2].limits[0].resets_at_text' | tr '\n' '|')" "12-27 02:00 UTC+8|null|" "接口带具体的重置时刻和时区;没开始计时的没有"
 data; echo "$((NOW - 2820)) 31 1798109000 85 1798308000 50 1798308000 239 97 182 39" > "$TMP/c/tmux-claude-usage-api.dat"
 echo "$((NOW - 90000)) 41 1798122960 0 - - - 30 1798460244 - - - - 273 0" > "$TMP/a/tmux-agy-usage.dat"
 echo "$NOW 25 - 15 1798652582 - -" > "$TMP/x/tmux-codex-usage.dat"

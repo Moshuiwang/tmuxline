@@ -12,7 +12,7 @@ quota-sidebar status          # 以上全部，JSON，给脚本用
 ```
 
 ```
-claude: 5h 剩88% 2h10m后重置; 7d 剩12% 2d4h后重置; 7d_fable 剩48% 2d4h后重置
+claude: 5h 剩88% 2h10m后重置(12-24 21:04 UTC+8); 7d 剩12% 2d4h后重置(12-26 22:54 UTC+8)
 7 your_turn 没看过 14m %128 周报          编号 状态 多久 分屏号 窗口名
 共11个: 等人9 在干活2 后台0
 ```
@@ -42,6 +42,7 @@ claude: 5h 剩88% 2h10m后重置; 7d 剩12% 2d4h后重置; 7d_fable 剩48% 2d4h�
 | `limits[].id` | `5h`、`7d`（整个账号）；`7d_fable`（只限 Fable）；AGY：`7d_3p`（Claude 和 GPT）、`7d_ar`（Gemini 4 Argon）、`7d_gm`（Gemini） |
 | `used_percent`、`remaining_percent` | 已用、剩余 |
 | `resets_at`、`resets_in_seconds`、`window_seconds` | 何时重置、还有多久、一轮多长 |
+| `resets_at_text` | 重置时刻写成字，按本机配置的时区，如 `12-27 02:00 UTC+8` |
 | `reset_passed` | 过了重置时刻还没新数，已用未知（多半已经清零） |
 | `not_started` | 没用过，还没开始计时；这时重置时刻为 `null` |
 | `elapsed_percent`、`ahead_percent` | 这一轮时间过了几成；已用减去它，正数 = 用得比时间快 |

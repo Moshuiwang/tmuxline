@@ -29,7 +29,11 @@ echo $(($(date +%s)-301)) > "$last"
 bash "$usage" --idle
 [[ $(wc -l < "$HOME/calls") = 4 ]]
 date +%s > "$HOME/.claude/tmux-claude-usage-api.last"
-bash "$usage" top >/dev/null
+echo 'POLL_EVERY = 600  # 注释' > "$HOME/.claude/tmuxline.conf"   # 查询间隔放长:301 秒还不到时候
+bash "$usage" poll; sleep .3
+[[ $(wc -l < "$HOME/calls") = 4 ]]
+echo 'POLL_EVERY=1' > "$HOME/.claude/tmuxline.conf"   # 写错的值按默认 300 秒
+[[ -z $(bash "$usage" poll) ]]   # 只查,不输出
 for i in {1..100}; do
   [[ $(wc -l < "$HOME/calls") = 5 ]] && break
   sleep .02

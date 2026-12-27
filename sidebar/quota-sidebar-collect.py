@@ -215,15 +215,18 @@ def accounts(conf, now):
 
 
 def left_text(reset, now):
-    """5 小时额度:离重置还有多久。"""
+    """离重置还有多久,最多两个单位:3d12h、1h25m、25m。"""
     minutes = max(1, (reset - now + 30) // 60)
-    return f"{minutes}m" if minutes < 60 else f"{minutes // 60}h{minutes % 60}m"
+    hours, minutes = divmod(minutes, 60)
+    if hours >= 24:
+        return f"{hours // 24}d{hours % 24}h"
+    return f"{hours}h{minutes}m" if hours else f"{minutes}m"
 
 
-def week_reset(reset):
-    """周额度:星期几几点重置,如 Su02:00。不超过 7 天,同一个星期几不会弄混。"""
-    at = time.localtime((reset + 30) // 60 * 60)   # 接口给的时刻会差一两秒,四舍五入到整分
-    return ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")[at.tm_wday] + time.strftime("%H:%M", at)
+def reset_text(reset):
+    """重置的具体时刻,按配置的 TIMEZONE,如 12-27 02:00 UTC+8。接口给的时刻会差一两秒,四舍五入到整分。"""
+    at = time.localtime((reset + 30) // 60 * 60)
+    return f"{time.strftime('%m-%d %H:%M', at)} {zone_text(at.tm_gmtoff)}"
 
 
 def label_at(size, full, here):
@@ -263,7 +266,7 @@ def quota_line(x, now, color, stale, conf):
     if x.reset is None:
         when = "-" if x.fresh else "--"   # - 还没开始计时;-- 不知道
     else:
-        when = week_reset(x.reset) if x.span > DAY else left_text(x.reset, now)
+        when = left_text(x.reset, now)
     return ends(used_text(x.used, color, stale, conf), c(DIM if stale else MUTED, when))
 
 
@@ -830,7 +833,7 @@ def report(conf, machine, people, attention, table, talks, now):
         elapsed = None if left is None else max(0, min(100, round((x.span - left) * 100 / x.span)))
         used = None if passed else x.used
         return {"id": x.id, "used_percent": used, "remaining_percent": None if used is None else max(0, 100 - used),
-                "resets_at": x.reset, "resets_in_seconds": left, "reset_passed": passed, "not_started": x.fresh, "window_seconds": x.span,
+                "resets_at": x.reset, "resets_at_text": None if x.reset is None else reset_text(x.reset), "resets_in_seconds": left, "reset_passed": passed, "not_started": x.fresh, "window_seconds": x.span,
                 "elapsed_percent": elapsed, "ahead_percent": None if used is None or elapsed is None else used - elapsed}
 
     rows_of = []
@@ -926,8 +929,8 @@ def foot_line(now):
 
 def frame_text(now, heads, machine, blocks, todo, ranks):
     """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、对话几行、每个账号「全部行数/去掉标尺后行数」;
-    第二行:分隔线;然后四段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行,「clock」那行是下边框里的时间,「zone」那行是重置时刻用的时区,都要;对话每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
-    heads = [f"{pane} {pad(line)}" for pane, line in sorted({**heads, "clock": foot_line(now), "zone": zone_text(time.localtime(now).tm_gmtoff)}.items())]
+    第二行:分隔线;然后四段依次排。开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行,「clock」那行是下边框里的时间,都要;对话每行是「去留次序 内容」。怎么拼、放不下时去掉什么由侧栏自己定(quota-sidebar.sh 的 fit)。"""
+    heads = [f"{pane} {pad(line)}" for pane, line in sorted({**heads, "clock": foot_line(now)}.items())]
     todo = [f"{rank} {pad(line)}" for rank, line in zip(ranks, todo)]
     sizes = [len(heads), len(machine), len(todo)] + [f"{len(b)}/{len(b) - b.tracks}" for b in blocks]
     sizes = " ".join(str(x) for x in sizes)
