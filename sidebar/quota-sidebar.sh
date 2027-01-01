@@ -215,7 +215,7 @@ case ${1:-} in
         (if $n.parsed < $n.files then "注意: 有\($n.files - $n.parsed)个对话没读懂,没列出来" else empty end) end' <<< "$j"
     case $? in 0) exit 0 ;; *) [ "${2:-all}" = all ] && exit 0; echo "没有这个对话:$2" >&2; exit 1 ;; esac ;;
   host)
-    jq -r "$JQ"' "处理器\(.host.cpu_percent|p) 内存\(.host.memory_percent|p) 等硬盘\(.host.io_wait_percent|p) 硬盘已用\(.host.disk_percent|p) \(.host.temperature_c // "?")°C",
+    jq -r "$JQ"' "处理器\(.host.cpu_percent|p) 内存\(.host.memory_percent|p) 等硬盘\(.host.io_wait_percent|p) 硬盘已用\(.host.disk_percent|p)\(if .host.disk2_percent == null then "" else " 第二块硬盘忙\(.host.disk2_busy_percent|p) 已用\(.host.disk2_percent|p)" end) \(.host.temperature_c // "?")°C",
       (.network | sort_by(.name) | if length == 0 then "网络: 侧栏没开,没测" else "网络: " + (map("\(.name) \(if .ok then "\(.ms)ms" else "断" end)" + (if .success_percent < 100 then "(通\(.success_percent)%)" else "" end) + (if .via == "tailscale_relay" then "(中转)" else "" end)) | join("; ")) end)' <<< "$j"
     exit ;;
 esac

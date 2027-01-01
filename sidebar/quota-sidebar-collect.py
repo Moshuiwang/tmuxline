@@ -57,7 +57,7 @@ WORLD = {"CF": ("www.cloudflare.com", "/cdn-cgi/trace")}
 DEFAULTS = {
     "TIMEZONE": "UTC", "USED_YELLOW": 50, "USED_RED": 80, "STALE_DIM": 1800,
     "SIDEBAR_CLAUDE": "Claude", "SIDEBAR_CODEX": "Codex", "SIDEBAR_CODEX2": "Codex 2", "SIDEBAR_AGY": "AGY",
-    "SIDEBAR_PING": "", "SIDEBAR_PING2": "",
+    "SIDEBAR_PING": "", "SIDEBAR_PING2": "", "SIDEBAR_DISK2": "",
 }
 
 
@@ -73,13 +73,15 @@ def load_conf():
                 if isinstance(conf[key], int):
                     if re.fullmatch(r"0|[1-9][0-9]{0,5}", value):
                         conf[key] = int(value)
-                elif value or key.startswith("SIDEBAR_PING"):
+                elif value or key.startswith(("SIDEBAR_PING", "SIDEBAR_DISK")):
                     conf[key] = "".join(ch for ch in value if ch.isprintable())[:40]
     except (OSError, UnicodeDecodeError):
         pass
     for key in ("SIDEBAR_PING", "SIDEBAR_PING2"):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.:-]*", conf[key]):
             conf[key] = ""
+    if not conf["SIDEBAR_DISK2"].startswith("/"):
+        conf["SIDEBAR_DISK2"] = ""
     return conf
 
 
@@ -302,6 +304,8 @@ class Machine:
         self.cpu_prev = self.cpu_now()
         self.io_prev = self.io_now()
         self.now = 0, 0, None, 0, None   # 处理器%、内存%、等硬盘%、硬盘空间%、温度
+        self.second = None      # 第二块硬盘 (忙的时间%, 空间%);None = 没配置
+        self.second_prev = None
         self.net = {}       # 名字 → 毫秒;False 不通;没有这个名字 = 还没测完
         self.link = {}      # ping 的那几台,名字 → True 走 Tailscale 直连,False 走 Tailscale 绕中转,None 或没有 = 不走 Tailscale
         self.history = {}   # 名字 → 最近 10 次各成功了几成
@@ -347,10 +351,28 @@ class Machine:
         return round((info["MemTotal"] - info["MemAvailable"]) * 100 / info["MemTotal"])
 
     @staticmethod
-    def disk():
-        s = os.statvfs("/")
+    def disk(path="/"):
+        s = os.statvfs(path)
         used = s.f_blocks - s.f_bfree
         return round(used * 100 / (used + s.f_bavail))   # 与 df 相同
+
+    def second_disk(self, path):
+        """第二块硬盘 (忙的时间%, 空间%),没挂上或读不到写 None。
+        等硬盘的时间内核只按整机记,分不出是哪块盘;这里用这块盘有读写没做完的时间占比,意思最接近。"""
+        prev, self.second_prev = self.second_prev, None
+        try:
+            dev = os.stat(path).st_dev
+            if dev == os.stat("/").st_dev:   # 没挂上时这个目录落在系统盘,别拿系统盘的数冒充
+                return None, None
+            with open(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}/stat") as f:
+                busy = int(f.read().split()[9])   # 毫秒
+            used = self.disk(path)
+        except (OSError, ValueError, IndexError, ZeroDivisionError):
+            return None, None
+        self.second_prev = dev, time.monotonic(), busy
+        if not prev or prev[0] != dev or self.second_prev[1] <= prev[1]:
+            return None, used
+        return max(0, min(100, round((busy - prev[2]) / (self.second_prev[1] - prev[1]) / 10))), used
 
     @staticmethod
     def temperature():
@@ -443,19 +465,25 @@ class Machine:
         mark = c(GREEN if self.link[name] else YELLOW, "\u1d40") if self.link.get(name) is not None else ""
         return ends(c((RED, RED, YELLOW, GREEN)[bars], SIGNAL[bars]) + " " + c(MUTED, name) + mark, right)
 
-    def read(self):
+    def read(self, second=""):
         self.now = self.cpu(), self.memory(), self.io_wait(), self.disk(), self.temperature()
+        self.second = self.second_disk(second) if second else None
 
     def lines(self, conf):
         cpu, mem, io, disk, temp = self.now
-        t = "  --" if temp is None else percent(temp).replace("%", "°")
+
+        def disk_cell(busy, used):   # 硬盘:数字是等硬盘(第二块是忙)的时间,空间快满只让图标变色
+            return c(level(used or 0, 80, 90, MUTED), "\U000f02ca") + c(level(busy or 0, 20, 50, TEXT), "  --" if busy is None else percent(busy))
+
+        if self.second:
+            right = disk_cell(*self.second)
+        else:   # 只有一块盘的机器:这一格显示温度
+            right = c("#fab387", "\U000f050f") + c(level(temp or 0, 75, 85, TEXT), "  --" if temp is None else percent(temp).replace("%", "°"))
         out = [
             # 字体里名叫 memory 的图标画的是处理器,名叫 chip 的像内存条,按画出来的样子用
             ends(c("#89b4fa", "\U000f035b") + c(level(cpu, 80, 90, TEXT), percent(cpu)),
                  c("#cba6f7", "\U000f061a") + c(level(mem, 80, 90, TEXT), percent(mem))),
-            # 硬盘:数字是等硬盘的时间,空间快满只让图标变色
-            ends(c(level(disk, 80, 90, MUTED), "\U000f02ca") + c(level(io or 0, 20, 50, TEXT), "  --" if io is None else percent(io)),
-                 c("#fab387", "\U000f050f") + c(level(temp or 0, 75, 85, TEXT), t)),
+            ends(disk_cell(io, disk), right),
         ]
         out += [self.net_line(name, 600, 1000) for name in ping_hosts(conf)]
         out += [self.net_line(name, 200, 800) for name in WORLD]
@@ -915,7 +943,8 @@ def report(conf, machine, people, attention, table, talks, now):
                         "window_id": x.window, "pane_id": x.pane, "session_id": x.id, "title": x.title, "cwd": x.cwd})
     return {"schema": 1, "generated_at": now, "accounts": rows_of, "windows": windows if attention.ok else None,
             "claude_sessions": {"files": attention.files, "parsed": attention.parsed} if attention.ok else None,
-            "host": {"cpu_percent": cpu, "memory_percent": mem, "io_wait_percent": io, "disk_percent": disk, "temperature_c": temp}, "network": net}
+            "host": {"cpu_percent": cpu, "memory_percent": mem, "io_wait_percent": io, "disk_percent": disk, "temperature_c": temp,
+                     "disk2_busy_percent": (machine.second or (None, None))[0], "disk2_percent": (machine.second or (None, None))[1]}, "network": net}
 
 
 # ---------- 画面 ----------
@@ -1006,10 +1035,11 @@ def safe_marks(marks, table, talks, now):
 
 def once(folder):
     """打印一次就退出。带运行目录 = 给接口用的 JSON(没有侧栏开着时),只读那里记的「看过没有」。"""
-    machine = Machine()
+    machine, conf = Machine(), load_conf()
+    machine.read(conf["SIDEBAR_DISK2"])   # 先记一次起点,占比要隔一段才算得出
     time.sleep(0.2)
-    machine.read()
-    now, conf = int(os.environ.get("TMUX_CLAUDE_NOW") or time.time()), load_conf()
+    machine.read(conf["SIDEBAR_DISK2"])
+    now = int(os.environ.get("TMUX_CLAUDE_NOW") or time.time())
     set_timezone(conf)
     attention = Attention(folder, write=False)
     table, talks = safe_scan(attention, now)
@@ -1069,7 +1099,7 @@ def main():
         set_timezone(conf)
         if seen_by:   # 只为底部圆点跑着的时候不测网络
             machine.tick_net(ping_hosts(conf))
-        machine.read()
+        machine.read(conf["SIDEBAR_DISK2"])
         for _ in range(TICK // 2):   # 机器状态 6 秒一次;对话状态 2 秒一次,这样扫一眼就切走也算看过
             now = int(time.time())
             table, talks = safe_scan(attention, now)

@@ -24,7 +24,7 @@ aiusage 汇总所有电脑、所有账号的用量，在 Mac 菜单栏和 iPhone
 | 内容 | 来源 | 开销 |
 | --- | --- | --- |
 | 额度、重置时间 | 状态栏每 5 分钟触发查询写好的缓存，见下 | 读文件，几乎为零 |
-| CPU、内存、硬盘、温度 | `/proc/stat`、`/proc/meminfo`、`statvfs`、`/sys/class/hwmon/hwmon0/temp1_input` | 几乎为零 |
+| CPU、内存、硬盘、温度 | `/proc/stat`、`/proc/meminfo`、`statvfs`、`/proc/pressure/io`、第二块硬盘 `/sys/dev/block/<主:次>/stat`、`/sys/class/hwmon/hwmon0/temp1_input` | 几乎为零 |
 | 延迟 | 北京：ping 自己的机器；对 `1.1.1.1` 建一次连接约 7 ms，多半只测到就近节点，不代表整条国际线路。监控程序测国际网的做法见 ops 仓库 `projects/fleet-btop/tools/fleet-resource-sample` 的 `internet_ms` | 小 |
 | 今日 token | `~/ai-usage-widget-releases/current/src/ai_usage_widget/` 的 `mswusage_claude`、`mswusage_codex`、`mswusage_antigravity` | 见下 |
 

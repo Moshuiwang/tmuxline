@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """额度侧栏排版的极限测试:把会变长的地方全取极端值,再放进真的 tmux 里量一遍宽度。
 用法:sidebar_limits.py <quota-sidebar-collect.py> [--show]"""
-import importlib.util
+import io, importlib.util
 import itertools
 import os
 import random
@@ -138,9 +138,33 @@ for v in (0, 9, 99, 100):
     for t in (None, -5, 0, 99, 100, 127):
         m.cpu = m.memory = m.disk = m.io_wait = lambda v=v: v
         m.temperature = lambda t=t: t
-        m.read()
-        for line in m.lines(conf):
-            check(f"机器 {v}% {t}°", line)
+        for second in ("", "/x"):
+            for busy in (None, v):
+                m.second_disk = lambda path, r=(busy, v): r
+                m.read(second)
+                for line in m.lines(conf):
+                    check(f"机器 {v}% {t}° 第二块 {second} {busy}", line)
+                if ("°" in clean(m.lines(conf)[1])) != (not second and t is not None):
+                    bad.append(("第二块硬盘和温度只显示一个", clean(m.lines(conf)[1]), 0))
+real = q.Machine()
+if real.second_disk("/") != (None, None) or real.second_disk("/nonexistent") != (None, None):
+    bad.append(("第二块硬盘没挂上:不拿系统盘的数冒充", "", 0))
+# 假的内核计数:10 秒里忙了 8 秒要读成 80%,换了一块盘要重新起算
+clock, ticks, devs = [100.0], [5000], {"/": 1, "/x": 2049}
+keep = q.os.stat, q.time.monotonic
+q.os.stat = lambda p, *a, **k: type("S", (), {"st_dev": devs[p]}) if p in devs else keep[0](p, *a, **k)
+q.time.monotonic = lambda: clock[0]
+q.open = lambda *a, **k: io.StringIO("0 " * 9 + f"{ticks[0]} 0")
+real.disk = lambda path="/": 20
+got = [real.second_disk("/x")]
+clock[0], ticks[0] = 110.0, 13000
+got.append(real.second_disk("/x"))
+devs["/x"] = 2050
+got.append(real.second_disk("/x"))
+del q.open
+q.os.stat, q.time.monotonic = keep
+if got != [(None, 20), (80, 20), (None, 20)]:
+    bad.append(("第二块硬盘忙的占比", str(got), 0))
 for ms in (False, 1, 999, 1000, 9999, 10000, 99999, 10**7):
     for link in (None, True, False):
         for name in ("BJ", "WWWW", "CF"):
