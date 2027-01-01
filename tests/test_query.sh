@@ -21,6 +21,7 @@ chk "$(q talks all | cut -d/ -f2,3)" "8 working 5s %2 子代理2 x/9 new 1m %3 y
 chk "$(q talks 7)" "7 your_turn 没看过 14m %1 a b/标题: 标题甲/目录: /d/会话: s1/注意: 有1个对话没读懂,没列出来|0" "只看一个,带标题和目录"
 chk "$(q talks 99)" "没有这个对话:99|1" "编号写错:报错"
 chk "$(q host)" "处理器5% 内存40% 等硬盘? 硬盘已用55% ?°C/网络: BJ 断(通0%)(中转); CF 4ms|0" "机器和网络,不知道的写 ?"
+sed -i 's/"temperature_c":null/"temperature_c":50,"disk2_busy_percent":7,"disk2_percent":20/' "$TMP/status.json"; chk "$(q host | cut -d/ -f1)" "处理器5% 内存40% 等硬盘? 硬盘已用55% 第二块硬盘忙7% 已用20% 50°C" "有第二块硬盘"
 put "[]" '{"files":0,"parsed":0}'; chk "$(q talks) $(q talks all)" "共0个: 等人0 在干活0 后台0|0 |0" "一个对话都没有"
 put null null; chk "$(q talks)" "问不到 tmux,不知道有没有人在等|1" "问不到 tmux:报错,不说成没人在等"
 echo '{bad' > "$TMP/status.json"; chk "$(q talks | grep -c '|0')$(q quota | grep -c '|0')" "00" "内容坏了:退出码不是 0"

@@ -22,3 +22,5 @@ SIDEBAR_AGY=AGY
 SIDEBAR_PING=
 # 再 ping 一台机器,显示主机名的前 4 个字,留空就不显示这行
 SIDEBAR_PING2=
+# 第二块硬盘的挂载目录(如 /srv/data):侧栏在温度那一格改显示它有多忙;留空显示温度
+SIDEBAR_DISK2=

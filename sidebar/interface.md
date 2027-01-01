@@ -76,7 +76,7 @@ claude: 5h 剩88% 2h10m后重置(12-24 21:04 UTC+8); 7d 剩12% 2d4h后重置(12-
 | `background` | 说完了，后台命令或子代理还在跑。后台命令自己跑满 10 分钟就算常驻的，改算 `your_turn` | 准 |
 | `unknown` | 认不出的状态 | |
 
-`host`：`cpu_percent`、`memory_percent`、`io_wait_percent`（有程序在干等硬盘的时间占比，持续 20 以上就是硬盘在拖慢活）、`disk_percent`（空间已用）、`temperature_c`。
+`host`：`cpu_percent`、`memory_percent`、`io_wait_percent`（有程序在干等硬盘的时间占比，持续 20 以上就是硬盘在拖慢活）、`disk_percent`（空间已用）、`temperature_c`、`disk2_busy_percent`（第二块硬盘有读写没做完的时间占比）、`disk2_percent`（它的空间已用）；后两个没配置 `SIDEBAR_DISK2` 或没挂上时为 `null`。
 `network[]`：`name`（BJ、`SIDEBAR_PING2` 主机名前 4 个字、CF）、`ok`、`ms`、`success_percent`（最近 10 次）、`via`（ping 的机器走 Tailscale 时：`tailscale_direct`、`tailscale_relay`，不走为 `null`）。
 
 ## 怎么用来做决定
