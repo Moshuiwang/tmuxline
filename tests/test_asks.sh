@@ -8,6 +8,8 @@ export QUOTA_SIDEBAR_STATE=$TMP/state QUOTA_SIDEBAR_RUN=$TMP/run TMUX_CLAUDE_DIR
 export QUOTA_SIDEBAR_SESSIONS=$TMP/sessions QUOTA_SIDEBAR_LOCALTIME=/usr/share/zoneinfo/Etc/UTC TK_STATE_DIR=$TMP/tk
 export QUOTA_SIDEBAR_NO_MARKS=1 PYTHONDONTWRITEBYTECODE=1 FAKE=$TMP
 unset TMUX TMUX_PANE QUOTA_SIDEBAR_TMUX TK_ASK QUOTA_SIDEBAR_CLAUDE_BIN
+# 家目录也是假的,带假登录文件:侧栏画几个账号不取决于本机登录没登录 Codex,~/.local/bin 里的命令也找不到真的
+export HOME=$TMP/home; mkdir -p "$HOME"/.codex "$HOME"/.codex-2; echo '{}' | tee "$HOME/.codex/auth.json" > "$HOME/.codex-2/auth.json"
 mkdir -p "$TMP"/{state,run,c,x,a,tk,sessions,bin,proj}
 T="tmux -L $I"; U="tmux -L $O -f /dev/null"
 trap '$T kill-server 2>/dev/null; $U kill-server 2>/dev/null; sleep 0.2; rm -rf "$TMP" "${TMUX_TMPDIR:-/tmp}/tmux-$UID/$I" "${TMUX_TMPDIR:-/tmp}/tmux-$UID/$O"' EXIT
@@ -251,15 +253,70 @@ popup
 key d; wait_for "has '再按一次 d 划掉 a1'" 1 "d 一次:只提示"
 key Down; key Up; key d; wait_for "has '再按一次 d 划掉 a1'" 1 "中间按了别的键:重新数"
 chk "$([ -e "$TMP/tk-ask.log" ] && echo 调过 || echo 没调)" 没调 "还没调 tk-ask"
-key d; wait_for "cat $TMP/tk-ask.log" "drop a1" "d 两次:tk-ask drop a1"
+sleep 0.3; key d; wait_for "cat $TMP/tk-ask.log" "drop a1" "d 两次:tk-ask drop a1"
 wait_for "has 第一件" 0 "划掉的从列表里没了"; chk "$(has '已划掉 a1')" 1 "写明划掉了"
 key Down; key d; wait_for "has '这条不能划'" 1 "等批准的会话不能划"
-key Up; conf /nonexistent/tk-ask; key q; down; popup; key d; key d
-wait_for "has '指定的 tk-ask 不能执行'" 1 "找不到 tk-ask:写明"
+key Up; conf /nonexistent/tk-ask; key q; down; popup
+wait_for "has '看不了小结、划不了:指定的 tk-ask 不能执行'" 1 "找不到 tk-ask:不按键就写明原因"
+chk "$(has '在 ~/.local/bin 建链接,或在 tmuxline.conf 写 SIDEBAR_TK_ASK')" 1 "并写怎么办"
+dd() { key d; sleep 0.3; key d; }   # 真人按两下
+dd; wait_for "has '没有划掉;在 ~/.local/bin'" 1 "找不到 tk-ask:按 d d 说明没划掉"
 chk "$(jq '.items|length' "$TMP/tk/asks.json") $(wc -l < "$TMP/tk-ask.log")" "1 1" "没有直接改文件"
 key q; down; conf
 printf '#!/bin/sh\necho 没有这个编号 >&2\nexit 3\n' > "$TMP/bin/tk-bad"; chmod +x "$TMP/bin/tk-bad"; conf "$TMP/bin/tk-bad"
-popup; key d; key d; wait_for "has '没划掉(3):没有这个编号'" 1 "tk-ask 失败:写明原因"; key q; down; conf
+popup; dd; wait_for "has '没划掉(3):没有这个编号'" 1 "tk-ask 失败:写明原因"; key q; down; conf
+
+# ---- 划掉防连发 ----
+six() { local i out=(); for i in 1 2 3 4 5 6; do out+=("$(ask "h$i" wait session w2 "连发 $i")"); done; put "${out[@]}"; }
+left_items() { jq -c '[.items[].id]' "$TMP/tk/asks.json"; }
+: > "$TMP/tk-ask.log"; six; popup
+key d; sleep 0.5; for _ in $(seq 30); do key d; sleep 0.03; done; sleep 1   # 按住约 1.5 秒:先停半秒,再每 30 毫秒一下
+chk "$(left_items) $(wc -l < "$TMP/tk-ask.log")" '["h1","h2","h3","h4","h5","h6"] 0' "按住 d 不放:一条也没划掉"
+sleep 0.5; dd; wait_for left_items '["h2","h3","h4","h5","h6"]' "松开后按两次:划掉一条"
+key q; down
+printf '#!/bin/sh\n[ "$1" = drop ] || exit 0\nsleep 1.5\nexec %s "$@"\n' "$TMP/bin/tk-ask" > "$TMP/bin/tk-slow"; chmod +x "$TMP/bin/tk-slow"; conf "$TMP/bin/tk-slow"
+: > "$TMP/tk-ask.log"; six; popup
+dd; sleep 0.3; dd; sleep 0.3; dd   # 第一次划掉还在跑,人等不及又按了两轮
+sleep 4; chk "$(left_items) $(wc -l < "$TMP/tk-ask.log")" '["h2","h3","h4","h5","h6"] 1' "tk-ask 慢时重按 d d:只划掉一条"
+chk "$(has '已划掉 h1') $(has '再按一次 d')" "1 0" "下一条也没有被预先按过一次"
+dd; wait_for left_items '["h3","h4","h5","h6"]' "重画之后照常可以接着划"
+key q; down; conf
+
+# ---- 单子在浮窗开着时变了 ----
+put "$(ask a1 wait session w2 第一件)" "$(ask a2 wait session w12 第二件 "{\"asked_at\":$((NOW - 100))}")"
+$T select-window -t A:w1; : > "$TMP/tk-ask.log"; popup
+key d; wait_for "has '再按一次 d 划掉 a1'" 1 "对 a1 按了一次"
+put "$(ask a2 wait session w12 第二件 "{\"asked_at\":$((NOW - 100))}")"; wait_for "has 第一件" 0 "a1 在别处销了"
+sleep 0.3; key d; wait_for "has '再按一次 d 划掉 a2'" 1 "第二下 d 对的是另一条:重新数"
+sleep 0.5; chk "$(wc -l < "$TMP/tk-ask.log")" 0 "没有划掉 a2"
+key q; down
+put "$(ask a1 wait session w2 第一件)" "$(ask a2 wait session w12 第二件 "{\"asked_at\":$((NOW - 100))}")"; popup
+key Down; wait_for "screen | grep -c '▶ 2 a2'" 1 "选中第二条"
+put "$(ask a0 wait session w2 插队的 "{\"asked_at\":$((NOW - 9000))}")" "$(ask a1 wait session w2 第一件)" "$(ask a2 wait session w12 第二件 "{\"asked_at\":$((NOW - 100))}")"
+wait_for "screen | grep -c '▶ 3 a2'" 1 "前面插进一条:选中项跟着原来那条走"
+sleep 2; put "$(ask a0 wait session w2 插队的)"; key Enter
+wait_for "has '这条刚刚没了'" 1 "回车时选中的那条没了:只提示"
+sleep 0.5; chk "$(has 'q 关闭') $(at)" "1 w1" "没有打开顶上来的那条"
+key Up; wait_for "has '这条刚刚没了'" 0 "按别的键提示消失"
+sleep 2; put "$(ask a1 wait session w2 第一件)"; wait_for "has 插队的" 0 "选中的又没了(单子自己刷新掉的)"; key Enter
+wait_for "has '这条刚刚没了'" 1 "刚刷新掉就回车:同样只提示"; chk "$(at)" w1 "没有切走"
+sleep 2; key Enter; down "过一会儿看清了再回车:照常打开"; wait_for at w2 "打开的是眼前这条"
+$T select-window -t A:w1
+
+# ---- 问不到 tmux 时不恢复 ----
+put "$(ask g1 wait session gone-9 问不到 "$(jq -nc --arg d "$TMP/proj" '{cwd:$d}')")"
+chk "$(QUOTA_SIDEBAR_TMUX="$TMP/nosuch,1" python3 - "$ROOT/sidebar/quota-sidebar-popup.py" <<'P'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("p", sys.argv[1]); p = importlib.util.module_from_spec(spec); spec.loader.exec_module(p)
+popup = p.Popup("none"); popup.reload()
+print(popup.ok, popup.resume(popup.entries[0]), popup.message)
+P
+)" "False False 问不到 tmux,不知道它是不是还开着,先不恢复" "问不到 tmux:不恢复,写明"
+
+# ---- Codex 退出后只剩会话号 ----
+$T set -p -t A:w1.1 @codex_id cx-2
+put "$(ask a1 wait session cx-2 x)"; wait_for "title; side | grep -c '¹ w1 '" $'├──── 会话 ¹ ──┤\n0' "只剩会话号、没有 Codex 状态:不算开着,记在标题上"
+$T set -pu -t A:w1.1 @codex_id
 
 # ---- 点「会话」标题 ----
 click() { key -l "$(printf '\033[<0;%s;%sM\033[<0;%s;%sm' "$1" "$2" "$1" "$2")"; }
@@ -280,6 +337,11 @@ $U resize-window -t o -x 159 -y 17
 wait_for "side | grep -c '$n2¹12¹'" 1 "只剩编号:角标还在编号后面"
 chk "$(title)" "├──── 会话 ¹ ──┤" "矮屏:标题旁的数字还在"
 show "矮屏" box
+for h in 16 15 14 13 12 11 10; do   # 一行行压矮,直到对话那行放不下
+  $U resize-window -t o -x 159 -y $h; sleep 1.5; [ "$(side | grep -c '12¹')" = 0 ] && break
+done
+chk "$(side | grep -c '12¹')" 0 "再矮:对话整块去掉了"
+chk "$(title)" "├──── 会话 ¹ ──┤" "对话去掉后标题和它的角标还在"
 $U resize-window -t o -x 159 -y 41
 
 # ---- 窄屏 ----

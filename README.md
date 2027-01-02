@@ -87,6 +87,6 @@ systemctl --user enable tmuxline-restore.service      # 不要 --now:当前 tmux
 
 ## 修改流程
 
-1. 改仓库里的文件(现场是链接,立即生效;`tmux.conf` 改动需 `prefix + r` 重载);
+1. 改仓库里的文件(现场是链接,钩子和之后起的脚本立即用新的;`tmux.conf` 改动需 `prefix + r` 重载;**额度侧栏的后台和已开着的侧栏要重开才换**,步骤见 [sidebar/README.md](sidebar/README.md) 的「上线与退回」);
 2. `tests/run.sh` 全绿;真实跑一次轮询器核对数据文件;
-3. 提交、推送;另一台机器 `git pull` 即同步(首次用 `install.sh`)。
+3. 提交、推送;另一台机器 `git pull` 即同步(首次用 `install.sh`;开着侧栏的同样要重开)。

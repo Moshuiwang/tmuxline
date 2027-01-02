@@ -20,6 +20,50 @@
 - `quota-sidebar.sh`：开关和分屏显示；`quota-sidebar-collect.py`：后台。
 - `sidebar_asks.py`：读待定单、算角标；`quota-sidebar-popup.py`：待定浮窗（`Ctrl-a y`）。说明见 [prd.md](prd.md) 的「待定」。
 
+## 待定浮窗要能找到 `tk-ask`
+
+划掉（`d d`）和会话小结都靠 trace-kit 的 `tk-ask`；侧栏角标和列表只读 `asks.json`，没有它也照常显示。按这个次序找：`~/.claude/tmuxline.conf` 的 `SIDEBAR_TK_ASK=完整路径` → tmux 服务端的 `PATH` → `~/.local/bin/tk-ask`。插件装的 `tk-ask` 一般两处都不在，二选一：
+
+```bash
+ln -s <trace-kit 插件目录>/bin/tk-ask ~/.local/bin/tk-ask   # 插件升级换了目录要重建
+# 或在 ~/.claude/tmuxline.conf 写 SIDEBAR_TK_ASK=<完整路径>,几秒生效
+```
+
+找不到时浮窗里选中条目下面会写明原因和办法，划不掉。
+
+## 上线与退回
+
+运行目录是 `~/project/tmuxline`（软链接安装）。换文件后，分屏脚本里**已经开着的侧栏和后台仍在跑旧代码**，要按下面的步骤换掉。命令都在 tmux 里的 shell 执行。
+
+上线：
+
+```bash
+git -C ~/project/tmuxline rev-parse HEAD      # 1. 记下现在的提交,退回要用
+git -C ~/project/tmuxline pull --ff-only      #    换文件
+tmux source-file ~/.tmux.conf                 # 2. 重载配置(绑上 Ctrl-a y 和点「会话」标题)
+pgrep -af "quota-sidebar-collect.py ${XDG_RUNTIME_DIR:-$HOME/.cache}/quota-sidebar$"   # 3. 查后台进程号
+kill <进程号>                                  #    停旧后台,几秒内自动起新的
+# 4. 每条开着的侧栏关掉再开(单独开关的记忆不丢)
+for w in $(tmux list-panes -a -F '#{?@quota_sidebar_pane,#{window_id},}'); do quota-sidebar toggle $w; quota-sidebar toggle $w; done
+```
+
+回读：`tmux list-keys -T prefix y`、`tmux list-keys -T root MouseDown1Pane` 里有 `popup`；`quota-sidebar asks` 最后一行是件数。
+
+退回：
+
+```bash
+git -C ~/project/tmuxline switch --detach <上线前记下的提交>   # 1. 换回旧文件
+tmux source-file ~/.tmux.conf
+pgrep -af "quota-sidebar-collect.py ${XDG_RUNTIME_DIR:-$HOME/.cache}/quota-sidebar$"   # 2. 停后台
+kill <进程号>
+for w in $(tmux list-panes -a -F '#{?@quota_sidebar_pane,#{window_id},}'); do quota-sidebar toggle $w; quota-sidebar toggle $w; done   # 3. 侧栏关掉再开
+tmux unbind y                                 # 4. 重载旧配置不会去掉已经绑上的键
+tmux bind -n MouseDown1Pane 'select-pane -t = ; send-keys -M'   # 5. 恢复 tmux 默认的单击
+rm -f "${XDG_RUNTIME_DIR:-$HOME/.cache}/quota-sidebar/asks-title"   # 6. 可选:旧版不读它
+```
+
+退回后运行目录停在旧提交上（游离 HEAD），以后再上线先 `git switch main`。
+
 ## 和 aiusage 的关系
 
 aiusage 汇总所有电脑、所有账号的用量，在 Mac 菜单栏和 iPhone 上看。侧栏只在本机 tmux 里看，不连它的云端。今日 token 建议复用它装在本机的统计模块，口径才一致。
@@ -51,7 +95,7 @@ Claude 慢在读日志文件。tz 是机械盘，读写常是瓶颈，不能随�
 
 ## 边界
 
-- 本仓库的脚本是链接安装的：主目录 `~/project/tmuxline` 里的改动**立刻**影响所有正在用的窗口。开发只在单独的工作树里做，不要在主目录改。
+- 本仓库的脚本是链接安装的：主目录 `~/project/tmuxline` 里的改动会直接影响正在用的环境：钩子和之后起的脚本立刻用新的，已经开着的侧栏和后台要重开才换（步骤见「上线与退回」）。开发只在单独的工作树里做，不要在主目录改。
 - 试 tmux 功能用独立的服务端（`tmux -L <名字>`），不动正在用的会话。
 - 不另查额度接口，读现有缓存。不读、不显示令牌和对话内容。
 

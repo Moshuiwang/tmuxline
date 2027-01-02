@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """待定单浮窗:由 quota-sidebar popup 放进 tmux 的 display-popup 里跑。用法:quota-sidebar-popup.py <客户端>
 ↑↓ 选,回车或数字打开,d 按两次划掉(调 tk-ask drop,自己不改文件),q 关闭。
+划掉是不能撤的:按住 d 不算两次;划掉返回、重画之前敲的键一律丢掉;换了一条要重新按两次。
 下面另有一段「那边在做什么」:tk-ask recap 取的会话小结,后台取,不卡按键;小结只作提示。
 打开:会话还开着就切过去;关了就在新窗口、原目录里 claude --resume;Issue 和没有会话的给链接,可以新开一个会话。
 待定单里的字只当数据:不拼进命令;会话号、编号在 sidebar_asks.py 里先校验过。"""
@@ -44,6 +45,8 @@ def find_command(env, conf_value, name):
 
 
 RECAP_TIMEOUT = 2
+REPEAT = 0.12   # 两下 d 挨得比这还近,当作按住不放的连发(键盘连发一般每 30–90 毫秒一下)
+VANISH = 1.5    # 选中的那条刚从单子上消失,这么久内的回车、数字不作数
 
 
 def recap_age(seconds):
@@ -87,6 +90,8 @@ class Popup:
         self.at, self.key = 0, None   # 选中第几条、是哪一条(单子变了跟着它走)
         self.top = 0
         self.armed = None   # 按过一次 d 的那条
+        self.last_d = self.vanished = float("-inf")   # 上一下 d、选中项上次凭空消失的时刻
+        self.flush = False   # 刚划过:重画之后把积压的按键丢掉
         self.detail = None   # 正在看链接的那条
         self.message = ""
         self.recaps = {}   # (编号, 提问时刻) → (小结, 时刻) 或 None(还在取、或没有);同一条只取一次
@@ -109,6 +114,8 @@ class Popup:
         self.ok = self.att.ok
         self.entries, self.error, _, _ = q.pending(self.att, table, talks)
         keys = [self.key_of(x) for x in self.entries]
+        if self.key and self.key not in keys:
+            self.vanished = time.monotonic()
         self.at = keys.index(self.key) if self.key in keys else max(0, min(self.at, len(keys) - 1))
         self.key = keys[self.at] if keys else None
 
@@ -124,14 +131,17 @@ class Popup:
     # ---------- 会话小结 ----------
 
     def recap_lines(self, x, cols, now):
-        """选中这条的小结,最多三行;没取过就起一个后台线程去取,这次先不显示。"""
-        if not x["id"] or not x["session_id"]:
+        """选中这条的小结,最多三行;没取过就起一个后台线程去取,这次先不显示。找不到 tk-ask 就写明原因和办法。"""
+        if not x["id"]:
+            return []
+        command, why = find_command("TK_ASK", self.conf["SIDEBAR_TK_ASK"], "tk-ask")
+        if not command:
+            return [q.c(q.YELLOW, self.fit(f"看不了小结、划不了:{why}", cols - 2)),
+                    q.c(q.MUTED, self.fit("在 ~/.local/bin 建链接,或在 tmuxline.conf 写 SIDEBAR_TK_ASK=路径", cols - 2))]
+        if not x["session_id"]:
             return []
         key = x["id"], x["asked_at"]
         if key not in self.recaps:
-            command, _ = find_command("TK_ASK", self.conf["SIDEBAR_TK_ASK"], "tk-ask")
-            if not command:
-                return []
             self.recaps[key] = None
 
             def fetch():
@@ -195,6 +205,14 @@ class Popup:
             return False
         return self.new_window(cwd, ["--resume", sid], resume=sid)
 
+    def still_there(self):
+        """要打开之前重读一遍:选中的那条刚没了就只提示,不去打开顶上来的另一条。"""
+        self.reload()
+        if time.monotonic() - self.vanished < VANISH:
+            self.message = "这条刚刚没了"
+            return False
+        return True
+
     def open(self):
         """返回 True = 事办完了,关浮窗。"""
         if not self.entries:
@@ -208,32 +226,43 @@ class Popup:
         return False
 
     def drop(self):
-        if not self.entries:
+        now = time.monotonic()
+        repeat, self.last_d = now - self.last_d < REPEAT, now
+        if repeat or not self.entries:
             return
         x = self.entries[self.at]
         if not x["id"]:
             self.message = "这条不能划:回那个窗口答了就没了"
             return
-        if self.armed != x["id"]:
-            self.armed = x["id"]
+        if self.armed != self.key_of(x):
+            self.armed = self.key_of(x)
             self.message = f"再按一次 d 划掉 {x['id']}"
             return
         self.armed = None
+        if select.select([0], [], [], REPEAT)[0]:   # 第二下后面紧跟着又来了键:是按住不放,不是按了两次
+            self.message, self.flush = "按得太连,没有划掉;松开后重新按两次 d", True
+            return
+        self.run_drop(x["id"])
+        # tk-ask 跑着的时候敲的键不算数;还按着的 d 也接着当连发
+        self.flush, self.last_d = True, time.monotonic()
+
+    def run_drop(self, ask_id):
         command, why = find_command("TK_ASK", self.conf["SIDEBAR_TK_ASK"], "tk-ask")
         if not command:
-            self.message = why + ",没有划掉;在 ~/.claude/tmuxline.conf 写 SIDEBAR_TK_ASK=路径"
+            self.message = why + ",没有划掉;在 ~/.local/bin 建链接,或在 tmuxline.conf 写 SIDEBAR_TK_ASK=路径"
             return
         try:
-            done = subprocess.run([command, "drop", x["id"]], capture_output=True, text=True, errors="replace",
+            done = subprocess.run([command, "drop", ask_id], capture_output=True, text=True, errors="replace",
                                   timeout=15, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
-            self.message = f"tk-ask 没跑成,{x['id']} 可能没划掉"
+            self.message = f"tk-ask 没跑成,{ask_id} 可能没划掉"
             return
         if done.returncode:
             self.message = f"没划掉({done.returncode}):{asks.text((done.stderr or done.stdout).strip().partition(chr(10))[0], 100)}"
         else:
-            self.message = f"已划掉 {x['id']}"
+            self.message = f"已划掉 {ask_id}"
         self.reload()
+        self.vanished = float("-inf")   # 自己划掉的,不算凭空消失
 
     # ---------- 画 ----------
 
@@ -343,6 +372,7 @@ class Popup:
     def press(self, key):
         """返回 True = 关浮窗。"""
         if key != "d":
+            self.last_d = float("-inf")   # 中间隔了别的键,就不是按住 d
             if self.armed:
                 self.armed, self.message = None, ""
         if self.detail:
@@ -362,8 +392,10 @@ class Popup:
         elif key in ("down", "j"):
             self.move(self.at + 1)
         elif key in ("\r", "\n"):
-            return self.open()
+            return self.still_there() and self.open()
         elif len(key) == 1 and key in "123456789" and int(key) <= len(self.entries):
+            if not self.still_there():
+                return False
             self.move(int(key) - 1)
             return self.open()
         elif key == "d":
@@ -402,13 +434,21 @@ def main():
                 last = screen
                 out.write(screen)
                 out.flush()
+            if popup.flush:   # 新画面出来之后才接受下一次按键
+                termios.tcflush(0, termios.TCIFLUSH)
+                popup.flush = False
             ready = select.select([0, popup.wake], [], [], 2)[0]
             if popup.wake in ready:
                 os.read(popup.wake, 64)
             if 0 in ready:
                 data = os.read(0, 256).decode("utf-8", errors="replace")
-                if not data or any(popup.press(key) for key in keys(data)):
+                if not data:
                     return
+                for key in keys(data):
+                    if popup.press(key):
+                        return
+                    if popup.flush:   # 刚划过:这一批里剩下的键不处理
+                        break
             if time.monotonic() - loaded >= 2:
                 popup.reload()
                 loaded = time.monotonic()
