@@ -21,7 +21,7 @@ tz 与 biai 两台机器共用的 tmux 状态栏与额度侧栏:Claude Code / Co
 | `claude/statusline-command.sh` | `~/.claude/` | Claude Code 自己的底部状态行(模型 / 思考深度 / 上下文占比 / 路径);显示的主机名可用 `~/.claude/statusline-host`(一行,不入库)固定,如 biai 写 `aws-ie-01` |
 | `claude/settings-hooks.snippet.json` | —(参考) | `~/.claude/settings.json` 里需要的 `hooks` 与 `statusLine` 段,手工合并 |
 | `codex/hooks.json` | `~/.codex/hooks.json` | Codex hooks,调用下面的钩子脚本 |
-| `codex/tmux-codex-hook.sh` | `~/.codex/` | 写分屏变量 `@codex_state`(菱形 `◆`)和会话号 `@codex_id` |
+| `codex/tmux-codex-hook.sh` | `~/.codex/` | 写分屏变量 `@codex_state`(菱形 `◆`)和会话号 `@codex_id`;同一分屏的几个钩子用 `flock` 排队 |
 | `codex/tmux-codex-quota-refresh.py` | `~/.codex/` | Codex 额度刷新:用 `~/.codex/auth.json` 的令牌拉官方用量接口(失败退回 app-server 代理),写缓存与 `*-7d.hist`,同算法算燃速;只用 Python 标准库 |
 | `agy/hooks.json` | `~/.gemini/config/hooks.json` | Antigravity CLI (agy) hooks,调用下面的钩子脚本 |
 | `agy/tmux-agy-hook.sh` | `~/.gemini/` | 写分屏变量 `@agy_state`(三角形 `▲/△`),满足 agy stdout JSON 契约 |
@@ -33,8 +33,9 @@ tz 与 biai 两台机器共用的 tmux 状态栏与额度侧栏:Claude Code / Co
 | `systemd/tmuxline-*.service/.timer` | `~/.config/systemd/user/` | 存档定时器(开机 3 分钟后起每分钟一次)与开机恢复任务;需要用户级服务常驻(`loginctl enable-linger`),**按机器单独启用**,见下文 |
 | `sidebar/quota-sidebar.conf` | `~/.claude/tmux-quota-sidebar.conf` | 额度侧栏的按键和 hook:`Ctrl-a b` 开关当前窗口,`Ctrl-a B` 全部打开 / 关掉。说明见 [sidebar/prd.md](sidebar/prd.md) |
 | `sidebar/quota-sidebar.sh` | `~/.local/bin/quota-sidebar` | 侧栏的开关、收起、调宽度,以及分屏里的显示程序(每个窗口一个) |
+| `sidebar/sidebar_asks.py`、`sidebar/quota-sidebar-popup.py` | 不安装,随上面两个用 | 待定单(trace-kit 写的,只读):侧栏角标和 `Ctrl-a y` 浮窗,见 [sidebar/prd.md](sidebar/prd.md) |
 | `sidebar/quota-sidebar-collect.py` | —(由上一个拉起) | 侧栏的后台,全机一份:读现有额度缓存、机器状态,每分钟测一次延迟;侧栏全关后自己退出 |
-| `tests/` | — | `tests/run.sh` 跑全部测试(bash 燃速函数 / 额度查询 / 侧栏 / CPU 内存段 / PATH 里 tmux 与服务端版本不符 / codex & agy 侧 python),不碰真实数据 |
+| `tests/` | — | `tests/run.sh` 跑全部测试(bash 燃速函数 / 额度查询 / 侧栏 / CPU 内存段 / PATH 里 tmux 与服务端版本不符 / codex 钩子并发 / 待定单 / codex & agy 侧 python),不碰真实数据 |
 
 运行期数据(`*.dat` / `*.hist` / `*.state` / `*.last` / `*.lock`)与每台机器自己的 `~/.claude/statusline-host`、`~/.claude/tmux-session-name`、`~/.claude/tmuxline.conf` 留在原位,不入库。
 

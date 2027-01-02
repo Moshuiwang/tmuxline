@@ -15,6 +15,11 @@
 - 侧栏写离重置还有多久；具体时刻用 `quota-sidebar quota` 查，按 `~/.claude/tmuxline.conf` 的 `TIMEZONE`（北京时间）写。右下角的钟用本机时区（2026-12-27 改）。
 - 先看演示，再装到正在用的环境（12-24 已看过并同意部署）。
 
+## 文件
+
+- `quota-sidebar.sh`：开关和分屏显示；`quota-sidebar-collect.py`：后台。
+- `sidebar_asks.py`：读待定单、算角标；`quota-sidebar-popup.py`：待定浮窗（`Ctrl-a y`）。说明见 [prd.md](prd.md) 的「待定」。
+
 ## 和 aiusage 的关系
 
 aiusage 汇总所有电脑、所有账号的用量，在 Mac 菜单栏和 iPhone 上看。侧栏只在本机 tmux 里看，不连它的云端。今日 token 建议复用它装在本机的统计模块，口径才一致。

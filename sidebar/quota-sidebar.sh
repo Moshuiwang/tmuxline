@@ -6,6 +6,8 @@
 #   sync [窗口]     按「该不该有、放不放得下」补上、收起、把宽度调回原宽;不带窗口 = 全部
 #   go <字母> <客户端>  跳到侧栏里编号 M<字母> 的窗口(在别的会话里)
 #   quota [账号]、talks [all|编号]、host   给 AI 读的短查询,纯文字;status 是全部内容的 JSON,给脚本用。说明见 sidebar/interface.md
+#   popup <客户端>  在这个客户端上弹出待定单浮窗(Ctrl-a y、点侧栏「会话」标题)
+#   asks            给 AI 读的短查询:全部待定
 #   width <窗口>    侧栏被拖宽拖窄了就调回原宽
 #   line [foot|clock]  按各会话当前窗口开没开侧栏,把底部改成一行或两行,并算一行时标签该缩到第几档;带 foot 时再打印侧栏的下边框(底部一行的最右 16 格,接在侧栏正下方),带 clock 时只打印时间(底部两行时的最右下角)
 #   gone [窗口]     有分屏没了:只剩侧栏就一起关;侧栏被手动关掉就记住
@@ -71,16 +73,19 @@ SELF=$(readlink -f "$0")
 # 都压完还不够才整块去掉:对话 → 从最后一个账号起去额度,服务器留到最后。各账号一起换,不会有的精简有的不精简。
 # 用 show_pane 的 L(整个文件,已去掉标题行)rows nm ns na nc sizes;顺便记下要闪的格子(blink,每个是 行;列:亮时:暗时)
 fit() {
-  local n=${#sizes[@]} i a b h lv k=0 m s=$na small=0 need at line x
+  local n=${#sizes[@]} i a b h lv k=0 m s=$na small=0 need at line x t=0
+  ask_row=
+  [ "$na" = 0 ] && [ -n "$mark" ] && t=1   # 没有对话可列,但标题旁有数:单留一行标题
   local -a sum=(0 0 0)
   for x in "${sizes[@]}"; do IFS=/ read -r a b h <<< "$x"; sum=($((sum[0] + a)) $((sum[1] + b)) $((sum[2] + h))); done
   for lv in 0 1 2 3 4; do
     [ "$lv" -ge 1 ] && [ "$nc" -lt "$na" ] && { small=1; s=$nc; }
     k=$((lv < 2 ? 0 : lv > 2 ? 2 : 1)); m=$((lv < 4 ? nm : ns))
-    need=$((m + (n > 0 ? 1 + sum[k] : 0) + (s > 0 ? 1 + s : 0)))
+    need=$((m + (n > 0 ? 1 + sum[k] : 0) + (s > 0 ? 1 + s : t)))
     [ "$need" -le "$rows" ] && break
   done
-  [ "$need" -gt "$rows" ] && [ "$s" -gt 0 ] && { need=$((need - s - 1)); s=0; }
+  [ "$need" -gt "$rows" ] && [ "$s" -gt 0 ] && { t=${mark:+1}; t=${t:-0}; need=$((need - s - 1 + t)); s=0; }
+  [ "$need" -gt "$rows" ] && [ "$s" = 0 ] && [ "$t" = 1 ] && { need=$((need - 1)); t=0; }
   while [ "$need" -gt "$rows" ] && [ "$n" -gt 0 ]; do n=$((n - 1)); need=$((need - ${sizes[n]##*/} - (n == 0 ? 1 : 0))); done
   V=("${L[@]:2:m < rows ? m : rows}"); at=$((2 + nm)); blink=()
   [ "$n" -gt 0 ] && V+=("${L[1]}额度")
@@ -91,8 +96,10 @@ fit() {
     fi
     at=$((at + a + h - 1))
   done
-  [ "$s" -gt 0 ] || return 0
+  [ "$s" -gt 0 ] || [ "$t" = 1 ] || return 0
+  ask_row=$((${#V[@]} + 1))   # 标题在分屏里第几行(上边框是第 0 行),点它开浮窗
   V+=("${L[1]}会话")
+  [ "$s" -gt 0 ] || return 0
   for line in "${L[@]:at + small * na:s}"; do
     x=${line%% *}; [ "$x" = - ] && x=
     while [ -n "$x" ]; do blink+=("$((${#V[@]} + 2));${x%%,*}"); [[ $x == *,* ]] && x=${x#*,} || x=; done
@@ -116,6 +123,7 @@ show_pane() {
   mkdir -p "$RUN" || exit 1
   exec 8>>"$RUN/readers"; flock -s 8           # 表示有人在看;进程没了锁自动放开
   exec 7<> <(:)                                # 永远读不到东西的管道:read -t 当 sleep 用,不起进程
+  server_tmux; local tm=$T mark="" ask_row="" told=""   # 下面的 T 另作颜色用
   trap 'printf "\033[?25h\033[?7h"' EXIT
   trap 'last=; resized=1' WINCH
   stty -echo 2>/dev/null
@@ -149,9 +157,16 @@ show_pane() {
         case ${L[i]%% *} in "${TMUX_PANE:-}") own=${L[i]#* } ;; esac
       done
       L=("${L[@]:0:2}" "${L[@]:2+nh}")
+      mark=; [ -r "$RUN/asks-title" ] && read -r mark < "$RUN/asks-title"
       read -ra sizes <<< "$spec"; fit
     fi
-    body=$own${V[*]}${blink[*]}
+    [ -n "$head" ] || ask_row=
+    if [ "$ask_row" != "$told" ] && [ -n "${TMUX_PANE:-}" ]; then   # 只在挪了位置时告诉 tmux
+      told=$ask_row
+      if [ -n "$ask_row" ]; then $tm set -p -t "$TMUX_PANE" @quota_sidebar_ask_row "$ask_row" 2>/dev/null
+      else $tm set -pu -t "$TMUX_PANE" @quota_sidebar_ask_row 2>/dev/null; fi
+    fi
+    body=$own${V[*]}${blink[*]}$mark
     if [ "$body" != "$last" ]; then
       last=$body; lit=1; out=$'\033[?2026h'
       # 左右边框一直画到最底,下边框由底部那行画(foot);内容从最上面往下排:对话多一个少一个,上面和边框都不跟着动
@@ -160,7 +175,9 @@ show_pane() {
         out+=$'\033['"$((i + 2));1H"
         if [ "$i" -ge ${#V[@]} ]; then out+="$B│              │$N"
         elif [ -n "${L[1]:-}" ] && [[ ${V[i]} == "${L[1]}"* ]]; then   # 分隔线后面跟着这一段的标题(两个汉字),居中嵌进线里
-          title=${V[i]#"${L[1]}"}; out+="$B├──── $T$title$B ────┤$N"
+          title=${V[i]#"${L[1]}"}
+          if [ "$title" = 会话 ] && [ -n "$mark" ]; then out+="$B├──── $T$title $mark$B ──┤$N"
+          else out+="$B├──── $T$title$B ────┤$N"; fi
         else out+="$B│$N${V[i]}$B│$N"; fi
       done
       printf '%s\033[?2026l' "$out"
@@ -170,6 +187,12 @@ show_pane() {
 }
 
 [ "${1:-}" = pane ] && show_pane
+
+# 浮窗开着时这条命令一直不返回,不能走下面那把排队的锁
+if [ "${1:-}" = popup ]; then
+  server_tmux
+  exec $T display-popup -c "${2:-}" -E -w 80% -h 60% -T ' 待定 ' -- /usr/bin/python3 "${SELF%/*}/quota-sidebar-popup.py" "${2:-}"
+fi
 
 status_json() {
   local f=$RUN/status.json
@@ -186,8 +209,9 @@ usage() {
   quota-sidebar quota [账号]   各账号还剩多少额度;账号:claude codex codex2 agy
   quota-sidebar talks          在等人的对话;talks all 全部;talks 7 只看 7 号,带标题和目录
   quota-sidebar host           机器和网络
+  quota-sidebar asks           要产品负责人定的事(待定单、正在弹窗问和等批准的会话)
   quota-sidebar status         以上全部,JSON,很长,给脚本用
-侧栏自己用的(会改画面):pane、toggle、all、width、line、go、sync、gone
+侧栏自己用的(会改画面):pane、toggle、all、width、line、go、popup、sync、gone
 U
 }
 JQ='def t: if . == null then "?" elif . < 60 then "\(.)s" elif . < 3600 then "\(./60|floor)m" elif . < 86400 then "\(./3600|floor)h\(.%3600/60|floor)m" else "\(./86400|floor)d\(.%86400/3600|floor)h" end;
@@ -195,9 +219,18 @@ JQ='def t: if . == null then "?" elif . < 60 then "\(.)s" elif . < 3600 then "\(
 case ${1:-} in
   -h|--help|help) usage; exit 0 ;;
   status) status_json; exit ;;
-  quota|talks|host) j=$(status_json) && [ -n "$j" ] || { echo "读不到状态" >&2; exit 1; } ;;
+  quota|talks|host|asks) j=$(status_json) && [ -n "$j" ] || { echo "读不到状态" >&2; exit 1; } ;;
 esac
 case ${1:-} in
+  asks)
+    [ "$(jq 'has("asks")' <<< "$j")" = true ] || { echo "后台还是旧版,没有待定单这一项,不知道有几件" >&2; exit 1; }
+    jq -r "$JQ"' (.asks[] | "\(if .id == "" then "-" else .id end) \(if .kind == "ask" then "\(.class) \(.source)" else .kind end) \(.waiting_seconds|t) \(if .window then "窗口\(.window)" else "没开着" end) \(.label) | \(.question)"
+        + (if .suggest != "" then " | 建议 \(.suggest)" else "" end) + (if .if_silent != "" then " | 不答 \(.if_silent)" else "" end)
+        + (if .due_at_text then " | 到点 \(.due_at_text)" else "" end) + (if .url then " | \(.url)" else "" end)),
+      "共\(.asks|length)件"' <<< "$j"
+    error=$(jq -r '.asks_error // empty' <<< "$j")
+    [ -z "$error" ] || { echo "$error,上面可能不全" >&2; exit 1; }
+    exit 0 ;;
   quota)
     jq -er --arg id "${2:-}" "$JQ"' [.accounts[] | select($id == "" or .id == $id)] | if length == 0 then empty else .[] end
       | "\(.id)\(if .updated_at == null then ": 没有数据" else (if .stale then "(旧数据,\(.age_seconds|t)前)" else "" end) + ": " + ([.limits[]

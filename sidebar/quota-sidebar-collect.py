@@ -3,6 +3,7 @@
 
 - 额度只读状态栏已有的缓存,不查接口。
 - 要你管的对话读 Claude 自己记的会话状态,不加钩子、不耗额度,不读对话内容。
+- 待定单(trace-kit 的 asks.json)只读,条数写成角标;做法在 sidebar_asks.py。
 - 延迟每分钟测一次:ping 本机配置里写的两台机器(北京、另一台),对 Cloudflare 一问一答。
 - 底部两行时的圆点和时长也由它算,写进分屏变量(2026-12-26 起,代替原来每秒跑一次的 tmux-claude-age.sh);窗口名跟着对话名走。
 - 侧栏全关(侧栏运行时对 readers 文件持共享锁,拿得到独占锁就说明没人看了)、也没有人连着 tmux 时自己退出;
@@ -31,6 +32,10 @@ import traceback
 import unicodedata
 import zlib
 
+sys.dont_write_bytecode = True   # 运行目录就是仓库,不往里写缓存
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import sidebar_asks   # noqa: E402
+
 HOME = os.path.expanduser("~")
 CLAUDE_DIR = os.environ.get("TMUX_CLAUDE_DIR") or f"{HOME}/.claude"
 CODEX_DIR = os.environ.get("TMUX_CODEX_STATE_DIR") or f"{HOME}/.local/state/tmux-codex-quota"
@@ -43,6 +48,7 @@ TICK, NET_EVERY = 6, 60
 IDLE_TICK = 8   # 没人连着 tmux 时多久一次;侧栏超过 20 秒没新画面会另起后台,要留足余量
 HOUR, DAY = 3600, 86400
 RESET = "\033[0m"
+ASK, DUE, SUGGEST = "#f38ba8", "#e4b35e", "#a6c98b"   # 待定的角标、到点默认、建议
 TEXT, MUTED, DIM, LINE = "#cdd6f4", "#7f849c", "#6c7086", "#585b70"   # LINE 与 quota-sidebar.sh 的边框同色
 DOT = "#585b70"
 GREEN, YELLOW, RED = "#a6c98b", "#e4b35e", "#df8896"
@@ -58,6 +64,7 @@ DEFAULTS = {
     "TIMEZONE": "UTC", "USED_YELLOW": 50, "USED_RED": 80, "STALE_DIM": 1800,
     "SIDEBAR_CLAUDE": "Claude", "SIDEBAR_CODEX": "Codex", "SIDEBAR_CODEX2": "Codex 2", "SIDEBAR_AGY": "AGY",
     "SIDEBAR_PING": "", "SIDEBAR_PING2": "", "SIDEBAR_DISK2": "",
+    "SIDEBAR_TK_ASK": "", "SIDEBAR_CLAUDE_BIN": "",   # 浮窗用的两个命令在哪;空 = 按 PATH 找
 }
 
 
@@ -74,7 +81,8 @@ def load_conf():
                     if re.fullmatch(r"0|[1-9][0-9]{0,5}", value):
                         conf[key] = int(value)
                 elif value or key.startswith(("SIDEBAR_PING", "SIDEBAR_DISK")):
-                    conf[key] = "".join(ch for ch in value if ch.isprintable())[:40]
+                    long = 300 if key in ("SIDEBAR_TK_ASK", "SIDEBAR_CLAUDE_BIN") else 40
+                    conf[key] = "".join(ch for ch in value if ch.isprintable())[:long]
     except (OSError, UnicodeDecodeError):
         pass
     for key in ("SIDEBAR_PING", "SIDEBAR_PING2"):
@@ -689,10 +697,12 @@ class Attention:
         return table, talks
 
     @staticmethod
-    def lines(table, talks, now):
+    def lines(table, talks, now, asks=None, note=None):
         """侧栏上的对话,给两种画法:(每个对话一行, 精简成编号的几行),都按窗口编号排。只画 Claude;一个窗口里有几个对话就写最要紧的那个。
         每行是 (哪几格要闪, 内容)。编号和名字一起上色,在干活的只闪编号:红 卡住(在问你、等批准),黄 没看过,灰 看过,蓝 在干活、后台还在跑。
-        要闪的写成 列:亮时:暗时,几处用逗号隔开,没有就是 -;列从边框算起,第一格是 2。"""
+        要闪的写成 列:亮时:暗时,几处用逗号隔开,没有就是 -;列从边框算起,第一格是 2。
+        asks = 各窗口的待定角标 {窗口: (字, 只有没说清的, 从何时)},占编号后面那一格空位;有角标的窗口一定列出来。
+        note = 待定单读不出时的一句话,红色写在最后。"""
         best, marks, backs = {}, {}, {}
         for x in talks:
             if x.agent != "claude" or x.state == "unknown" or x.state == "your_turn" and not x.asked:
@@ -703,6 +713,9 @@ class Attention:
             if x.state == "your_turn" and now - x.since < 5:
                 level = 2   # 刚停下先当还在干活,接着又动起来时点不来回变
             best[x.window] = min(best.get(x.window, (9,)), (level, x.since))
+        asks = asks or {}
+        for wid, (_, _, since) in asks.items():   # 没有 Claude 对话可画(比如 Codex 的窗口):灰着列出来,角标有处可挂
+            best.setdefault(wid, (4, since))
         order = list(table)
         shown = sorted(best, key=order.index)
         col = max((width(badge(table[wid].label)[0]) for wid in shown), default=0)   # 编号这一列多宽:有两位数时名字也对齐
@@ -710,28 +723,46 @@ class Attention:
         for wid in shown:
             (level, at), (label, name) = best[wid], table[wid][:2]
             color, loud = (RED, YELLOW, BLUE, BLUE, DIM)[level], bold if level < 2 else str   # 要人管的加粗
-            age, mark = ago(int(now - at)).rstrip("前"), marks[wid]
-            back = "" if not backs[wid] else chr(0x2080 + backs[wid]) if backs[wid] < 10 else "\u2089\u208a"   # 右下角:几条后台命令
+            age, mark = ago(int(now - at)).rstrip("前"), marks.get(wid, "")
+            ask = c(MUTED if asks[wid][1] else ASK, asks[wid][0]) if wid in asks else ""
+            back = "" if not backs.get(wid) else chr(0x2080 + backs[wid]) if backs[wid] < 10 else "\u2089\u208a"   # 右下角:几条后台命令
             room = W - col - 2 - width(age) - width(mark)
             if room - width(back) < 1:   # 实在没地方:先舍右下角的
                 back = ""
             name = cut(name, room - width(back))
             on, off = badge(label)
             small_on, small_off = c(color, on), c(color if on != off else FAINT, off)
-            line = ends(loud(small_on) + " " * (col - width(on) + 1) + loud(c(color, name)) + (c(AGY, mark) if mark else "") + (c(TEAL, back) if back else ""), c(DIM, age))
+            line = ends(loud(small_on) + ask + " " * (col - width(on) + 1 - width(ask)) + loud(c(color, name)) + (c(AGY, mark) if mark else "") + (c(TEAL, back) if back else ""), c(DIM, age))
             out.append((f"2:{small_on}:{small_off}" if level == 2 else "-", line))
-            cells.append((width(on), small_on, small_off if level == 2 else None))
+            cells.append((width(on), small_on, small_off if level == 2 else None, ask))
         small, used = [], W
-        for size, on, off in cells:
-            if used + size > W:
+        for size, on, off, ask in cells:
+            if used + size + width(ask) > W:
                 small.append(([], []))
                 used = 0
             blink, texts = small[-1]
             if off:
                 blink.append(f"{used + 2}:{on}:{off}")
-            texts.append(on)
-            used += size + 1   # 隔一格:图标后面有空格,终端才会画大
-        return out, [(",".join(blink) or "-", " ".join(texts)) for blink, texts in small]
+            texts.append((on, ask))
+            used += size + 1   # 隔一格:图标后面有空格,终端才会画大;有角标的,这一格给角标
+        small = [(",".join(blink) or "-", "".join(on + (ask or " ") for on, ask in texts[:-1]) + "".join(texts[-1])) for blink, texts in small]
+        if note:
+            out.append(("-", c(ASK, note)))
+            small.append(("-", c(ASK, note)))
+        return out, small
+
+
+def pending(attention, table, talks):
+    """(全部待定, 出错说明, 各窗口角标, 标题旁的角标文字)。待定单坏了也不能连累别的,出错只丢这一块。"""
+    try:
+        items, error = sidebar_asks.load()
+        entries = sidebar_asks.collect(items, talks, table, attention.panes)
+        windows, rest = sidebar_asks.badges(entries)
+    except Exception:   # pylint: disable=broad-except
+        complain()
+        entries, error, windows, rest = [], "待定单读不出", {}, None
+    title = c(ASK, "!") if error else c(MUTED if rest[1] else ASK, rest[0]) if rest else ""
+    return entries, error, windows, title
 
 
 # ---------- 底部的圆点和时长、窗口名 ----------
@@ -907,7 +938,7 @@ class Marks:
 
 # ---------- 给别的程序读的接口 ----------
 
-def report(conf, machine, people, attention, table, talks, now):
+def report(conf, machine, people, attention, table, talks, now, entries=(), ask_error=None):
     """quota-sidebar status 的内容,字段说明见 sidebar/interface.md。只加字段不改含义;非改不可时 schema 加 1。"""
     def limit_row(x):
         passed = x.reset is not None and x.reset <= now
@@ -941,7 +972,9 @@ def report(conf, machine, people, attention, table, talks, now):
                         "seconds": None if x.since is None else max(0, int(now - x.since)), "subagents": x.subagents, "background_commands": x.shells,
                         "label": w.label, "tmux_session": w.session, "window_index": w.index, "window_name": w.name,
                         "window_id": x.window, "pane_id": x.pane, "session_id": x.id, "title": x.title, "cwd": x.cwd})
-    return {"schema": 1, "generated_at": now, "accounts": rows_of, "windows": windows if attention.ok else None,
+    asks = [{**{k: v for k, v in x.items() if k != "window_id"}, "waiting_seconds": max(0, int(now - x["asked_at"])),
+             "due_at_text": None if x["due_at"] is None else reset_text(x["due_at"])} for x in entries]
+    return {"schema": 1, "generated_at": now, "asks": asks, "asks_error": ask_error, "accounts": rows_of, "windows": windows if attention.ok else None,
             "claude_sessions": {"files": attention.files, "parsed": attention.parsed} if attention.ok else None,
             "host": {"cpu_percent": cpu, "memory_percent": mem, "io_wait_percent": io, "disk_percent": disk, "temperature_c": temp,
                      "disk2_busy_percent": (machine.second or (None, None))[0], "disk2_percent": (machine.second or (None, None))[1]}, "network": net}
@@ -992,7 +1025,7 @@ def zone_text(offset):
     return f"{text}:{rest:02d}" if rest else "UTC" + text
 
 
-def frame_text(now, heads, machine, blocks, todo, small):
+def frame_text(now, heads, machine, blocks, todo, small, title=""):
     """第一行:时刻、内容的校验和(没变侧栏就不用重画)、开头几行、机器几行、其中精简后留几行、对话几行、精简后几行、
     每个账号「全部行数/去掉标尺后/精简到底」。第二行:分隔线;然后各段依次排。
     开头每行是「分屏号 那条侧栏的第一行」,各侧栏只取自己那行;账号的行后面跟着精简到底时标题下面换上的行;
@@ -1002,7 +1035,7 @@ def frame_text(now, heads, machine, blocks, todo, small):
     sizes = " ".join([str(x) for x in sizes] + [f"{len(b)}/{b.plain}/{1 + len(b.flat)}" for b in blocks])
     body = "".join(pad(x) + "\n" for x in [c(LINE, "─" * W), *heads, *machine, *[x for b in blocks for x in [*b, *b.flat]],
                                            *[f"{blink} {pad(line)}" for blink, line in [*todo, *small]]])
-    return f"{now} {zlib.crc32((sizes + body).encode())} {sizes}\n{body}"
+    return f"{now} {zlib.crc32((sizes + body + title).encode())} {sizes}\n{body}"   # title 另存文件,这里只让它变了也重画
 
 
 LAST_ERROR = [""]
@@ -1044,13 +1077,15 @@ def once(folder):
     attention = Attention(folder, write=False)
     table, talks = safe_scan(attention, now)
     people = accounts(conf, now)
+    entries, error, badges, title = pending(attention, table, talks)
     if folder:
-        print(json.dumps(report(conf, machine, people, attention, table, talks, now), ensure_ascii=False))
+        print(json.dumps(report(conf, machine, people, attention, table, talks, now, entries, error), ensure_ascii=False))
         return
-    todo = [line for _, line in Attention.lines(table, talks, now)[0]]
+    todo = [line for _, line in Attention.lines(table, talks, now, badges, error)[0]]
     sep = [c(LINE, "─" * W)]
     quota = sum(quota_blocks(conf, people, now), [])
-    print("\n".join(pad(x) for x in machine.lines(conf) + sep + quota + (sep + todo if todo else [])))
+    head = [c(LINE, "──── ") + c(MUTED, "会话 ") + title + c(LINE, " ──")] if title else sep
+    print("\n".join(pad(x) for x in machine.lines(conf) + sep + quota + (head + todo if todo or title else [])))
 
 
 def watched(readers):
@@ -1089,7 +1124,7 @@ def main():
     machine, attention = Machine(), Attention(folder)
     marks = None if os.environ.get("QUOTA_SIDEBAR_NO_MARKS") else Marks(attention)   # 测试用:不动圆点和窗口名
     time.sleep(0.3)
-    shown = False
+    shown, titled = False, None
     up, up_at = "", None
     seen_by = True   # 有侧栏开着
     while True:
@@ -1107,8 +1142,13 @@ def main():
                 safe_marks(marks, table, talks, now)
             people = accounts(conf, now)
             heads = {pane: head_line(name, up) for pane, name in attention.heads.items()}
-            write_file(f"{folder}/frame", frame_text(now, heads, machine.lines(conf), quota_blocks(conf, people, now), *attention.lines(table, talks, now)))
-            write_file(f"{folder}/status.json", json.dumps(report(conf, machine, people, attention, table, talks, now), ensure_ascii=False) + "\n")
+            entries, error, badges, title = pending(attention, table, talks)
+            if title != titled:   # 先写它再写画面:侧栏看到画面变了才来读
+                titled = title
+                write_file(f"{folder}/asks-title", title + "\n")
+            write_file(f"{folder}/frame", frame_text(now, heads, machine.lines(conf), quota_blocks(conf, people, now),
+                                                     *attention.lines(table, talks, now, badges, error), title))
+            write_file(f"{folder}/status.json", json.dumps(report(conf, machine, people, attention, table, talks, now, entries, error), ensure_ascii=False) + "\n")
             alone = attention.ok and not attention.clients
             if alone != os.path.exists(f"{folder}/idle"):   # 侧栏看到这个文件也放慢
                 if alone:
