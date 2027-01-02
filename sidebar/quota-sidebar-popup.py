@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """待定单浮窗:由 quota-sidebar popup 放进 tmux 的 display-popup 里跑。用法:quota-sidebar-popup.py <客户端>
 ↑↓ 选,回车或数字打开,d 按两次划掉(调 tk-ask drop,自己不改文件),q 关闭。
+下面另有一段「那边在做什么」:tk-ask recap 取的会话小结,后台取,不卡按键;小结只作提示。
 打开:会话还开着就切过去;关了就在新窗口、原目录里 claude --resume;Issue 和没有会话的给链接,可以新开一个会话。
 待定单里的字只当数据:不拼进命令;会话号、编号在 sidebar_asks.py 里先校验过。"""
 
 import glob
 import importlib.util
+import json
 import os
 import select
 import shutil
 import subprocess
 import sys
 import termios
+import threading
 import time
 import tty
 
@@ -40,6 +43,28 @@ def find_command(env, conf_value, name):
     return found, None if found else f"找不到 {name}"
 
 
+RECAP_TIMEOUT = 2
+
+
+def recap_age(seconds):
+    seconds = max(0, seconds)
+    if seconds < 3600:
+        return f"{seconds // 60} 分钟前"
+    return f"{seconds // 3600} 小时前" if seconds < 86400 else f"{seconds // 86400} 天前"
+
+
+def read_recap(command, ask_id):
+    """(小结, 时刻);没有、超时、输出认不出都是 None:这只是提示,不打扰人。"""
+    try:
+        done = subprocess.run([command, "recap", ask_id, "--json"], capture_output=True, text=True, errors="replace",
+                              timeout=RECAP_TIMEOUT, stdin=subprocess.DEVNULL)
+        data = json.loads(done.stdout) if done.returncode == 0 and done.stdout.strip() else None
+        text, at = asks.text(data["text"]), asks.moment(data["at"])
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return (text, at) if text and at else None
+
+
 def running_somewhere(session):
     """有没有活着的 Claude 进程的会话记录里提到这个会话号(别的 tmux、tmux 外面、格式变了读不懂的都算)。"""
     for file in glob.glob(f"{q.SESSIONS}/*.json"):
@@ -64,6 +89,8 @@ class Popup:
         self.armed = None   # 按过一次 d 的那条
         self.detail = None   # 正在看链接的那条
         self.message = ""
+        self.recaps = {}   # (编号, 提问时刻) → (小结, 时刻) 或 None(还在取、或没有);同一条只取一次
+        self.wake, self.woken = os.pipe()   # 小结取回来了,叫主循环重画
         self.conf = q.load_conf()
         self.att = q.Attention(None, write=False)
 
@@ -93,6 +120,33 @@ class Popup:
         if self.entries:
             self.at = max(0, min(to, len(self.entries) - 1))
             self.key = self.key_of(self.entries[self.at])
+
+    # ---------- 会话小结 ----------
+
+    def recap_lines(self, x, cols, now):
+        """选中这条的小结,最多三行;没取过就起一个后台线程去取,这次先不显示。"""
+        if not x["id"] or not x["session_id"]:
+            return []
+        key = x["id"], x["asked_at"]
+        if key not in self.recaps:
+            command, _ = find_command("TK_ASK", self.conf["SIDEBAR_TK_ASK"], "tk-ask")
+            if not command:
+                return []
+            self.recaps[key] = None
+
+            def fetch():
+                self.recaps[key] = read_recap(command, key[0])
+                os.write(self.woken, b".")
+            threading.Thread(target=fetch, daemon=True).start()
+        if not self.recaps[key]:
+            return []
+        text, at = self.recaps[key]
+        before = ",提问前" if at < x["asked_at"] else ""
+        full = f"那边在做什么({recap_age(now - at)}的小结{before}):{text}"
+        lines = self.wrap(full, cols - 2, 3)
+        if sum(len(line) for line in lines) < len(full):
+            lines[-1] = self.fit(lines[-1] + "……", cols - 2)
+        return [q.c(q.MUTED, line) for line in lines]
 
     # ---------- 打开、划掉 ----------
 
@@ -257,6 +311,8 @@ class Popup:
                 # 链接不截断:超宽的分行写全
                 body += [""] + ([q.c(q.BLUE, line) for line in self.wrap(x["url"], cols - 2, 20)] if x["url"] else [q.c(q.MUTED, "没有链接,也没有可恢复的会话")])
                 keys = q.c(q.DIM, self.fit("n 新开会话 · q 返回", cols - 1))
+                recap = self.recap_lines(x, cols, now)
+                body += [""] + recap if recap else []
                 return body[:max(0, rows - 2)] + [""] * max(0, rows - 2 - len(body)) + foot + [keys]
         top = [q.c(q.ASK, self.fit(f"{self.error},下面可能不全", cols - 1))] if self.error else []
         foot.append(q.c(q.DIM, self.fit("↑↓ 选 · 回车/数字 打开 · d d 划掉 · q 关闭", cols - 1)))
@@ -269,9 +325,11 @@ class Popup:
         if self.entry_lines(self.at, x, cols, now)[1]:
             text = x["question"] + (f" | 建议 {x['suggest']}" if x["suggest"] else "") + (f" | 不答 {x['if_silent']}" if x["if_silent"] else "")
             more = [q.c(q.LINE, "─" * (cols - 1))] + [q.c(q.TEXT, line) for line in self.wrap(text, cols - 2, max(1, min(6, rows // 3)))]
+        recap = self.recap_lines(x, cols, now)
+        if recap:
+            more += ([] if more else [q.c(q.LINE, "─" * (cols - 1))]) + recap
+        more = more[:max(0, rows - len(top) - len(foot) - 2)]   # 至少给列表留一条
         space = rows - len(top) - len(foot) - len(more)
-        if space < 2:
-            more, space = [], rows - len(top) - len(foot)
         page = max(1, space // 2)
         self.top = max(min(self.top, self.at), self.at - page + 1)
         self.top = max(0, min(self.top, len(self.entries) - page))
@@ -344,7 +402,10 @@ def main():
                 last = screen
                 out.write(screen)
                 out.flush()
-            if select.select([0], [], [], 2)[0]:
+            ready = select.select([0, popup.wake], [], [], 2)[0]
+            if popup.wake in ready:
+                os.read(popup.wake, 64)
+            if 0 in ready:
                 data = os.read(0, 256).decode("utf-8", errors="replace")
                 if not data or any(popup.press(key) for key in keys(data)):
                     return

@@ -24,6 +24,7 @@ exec sleep 300
 F
 cat > "$TMP/bin/tk-ask" <<'F'
 #!/bin/sh
+[ "$1" = drop ] || exit 0   # recap:没有小结
 printf '%s\n' "$*" >> "$FAKE/tk-ask.log"
 jq --arg id "$2" '.items |= map(select(.id != $id))' "$TK_STATE_DIR/asks.json" > "$TK_STATE_DIR/asks.tmp" && mv "$TK_STATE_DIR/asks.tmp" "$TK_STATE_DIR/asks.json"
 F
@@ -76,7 +77,8 @@ put "$(ask a1 wait session w2 '旧数据删不删?')"
 wait_for "side | grep -c '^$n2¹ w2 '" 1 "窗口开着:编号后面那一格是 ¹"
 chk "$(box -e | grep -a 'w2' | grep -ac $'38;2;243;139;168m¹')" 1 "角标是红色"
 chk "$(title)" "$(plain)" "窗口开着的不记在标题上"
-put "$(ask a1 wait session w2 x)" "$(ask a2 unclear session w2 y)"; wait_for "side | grep -c '^$n2² w2 '" 1 "两条:²(里面有没说清的也计数)"
+put "$(ask a0 wait session w2 x)" "$(ask a1 due session w2 x '{"due_at":2000000000}')" "$(ask a2 unclear session w2 y)"; wait_for "side | grep -c '^$n2² w2 '" 1 "wait、due 两条加没说清的一条:²"
+put "$(ask a1 wait session w2 x)" "$(ask a2 unclear session w2 y)"; wait_for "side | grep -c '^$n2¹ w2 '" 1 "明确的一条加没说清的一条:¹(没说清的不计数)"
 put "$(ask a2 unclear session w2 y)"; wait_for "side | grep -c '^$n2? w2 '" 1 "只有没说清的:?"
 chk "$(box -e | grep -a 'w2' | grep -ac $'38;2;127;132;156m?')" 1 "? 是灰色"
 many=(); for i in $(seq 11); do many+=("$(ask "m$i" wait session w2 "第 $i 件")"); done
@@ -84,16 +86,35 @@ put "${many[@]}"; wait_for "side | grep -c '^$n2⁺ w2 '" 1 "10 条以上:⁺,�
 chk "$(box | sed 1d | grep -vc '^[│├].*[│┤]$')" 0 "宽度不变,右边框每行都在"
 put "$(ask a1 wait session w12 x)"; wait_for "side | grep -c '^12¹w12 '" 1 "两位数窗口号:角标在号后面"
 chk "$(side | grep -c "^$n2  w2 ")" 1 "两位数时别的名字照样对齐"
-show "窗口 2 有两条、窗口 12 一条" 'put "$(ask a1 wait session w2 x)" "$(ask a2 wait session w2 y)" "$(ask a3 wait session w12 z)" "$(ask g1 wait session gone 关了的)"; sleep 2.5; box'
+show "窗口 2 有两条、窗口 12 一条" 'put "$(ask a1 wait session w2 x)" "$(ask a2 wait session w2 y)" "$(ask a3 wait session w12 z)" "$(ask g1 wait session gone 关了的)"; sleep 5; box'
 
 # ---- 窗口已关、Issue、回看 ----
 put "$(ask a1 wait session gone x)"; wait_for "title; side | grep -c '^$n2  w2 '" $'├──── 会话 ¹ ──┤\n1' "窗口已关:数字在标题旁,窗口编号上不带"
 chk "$(box -e | grep -a '会话' | grep -ac $'38;2;243;139;168m¹')" 1 "标题旁的数字是红色"
-put "$(ask a1 wait issue w2 x)" "$(ask a2 wait recheck w2 y)" "$(ask a3 wait issue '' z)"; wait_for title "├──── 会话 ³ ──┤" "来自 Issue、回看的记在标题上,会话开着也一样"
+put "$(ask a1 wait issue w2 x)" "$(ask a2 wait recheck w2 y)" "$(ask a3 wait issue '' z)" "$(ask a4 wait recheck gone z)" "$(ask a5 unclear issue '' z)"
+wait_for "title; side | grep -c '^$n2² w2 '" $'├──── 会话 ² ──┤\n1' "按会话开不开着分:开着的(回看、Issue)记在编号上,没会话号和已关的记在标题上,不重复计"
 put "$(ask a1 unclear session gone x)"; wait_for title "├──── 会话 ? ──┤" "标题旁只有没说清的:?"
 rm "$TMP"/sessions/*; put "$(ask a1 wait session gone x)"; wait_for "title; side | grep -c '^Claude'" $'├──── 会话 ¹ ──┤\n1' "一个对话都没有:标题单独一行照样显示"
 put; wait_for "box | grep -c '会话'" 0 "销掉后整块消失"
 ses w2 idle "" 60; ses w12 idle "" 60
+
+# ---- 另一种画法:编号变红、数字放名字后面 ----
+put "$(ask a1 wait session w2 x)" "$(ask a2 unclear session w12 y)"; wait_for "side | grep -c '^$n2¹ w2 '" 1 "默认画法"
+echo SIDEBAR_ASK_STYLE=name >> "$TMP/c/tmuxline.conf"
+wait_for "side | grep -c '^$n2  w2¹  *1m\$'" 1 "name:编号后面那一格空着,数字在名字后面"
+chk "$(box -e | grep -a w2 | grep -ac $'38;2;243;139;168m'"$n2") $(box -e | grep -a w2 | grep -ac $'38;2;243;139;168m¹')" "1 1" "name:编号和数字都是红的"
+chk "$(side | grep -c '^12 w12? ') $(box -e | grep -a w12 | grep -ac $'38;2;243;139;168m')" "1 0" "name:只有没说清的,名字后面灰 ?,编号不变红"
+chk "$(box | sed 1d | grep -vc '^[│├].*[│┤]$')" 0 "name:宽度不变"
+show "name 写法" 'put "$(ask a1 wait session w2 x)" "$(ask a2 wait session w2 y)" "$(ask a3 wait session w12 z)" "$(ask g1 wait session gone q)"; sleep 5; box'
+conf; wait_for "side | grep -c 'w2¹'" 0 "改回默认,几秒生效"
+put "$(ask a1 wait session w2 x)"; wait_for "side | grep -c '^$n2¹ w2 '" 1 "默认画法照旧"
+put; wait_for "side | grep -c '^$n2  w2 '; query | tail -n1" $'1\n共0件' "清空"
+
+# ---- 不认识的新字段 ----
+jq -n --argjson i "$(ask a1 wait session w2 x '{"asker":"x","tags":[1],"nested":{"a":null}}')" '{schema:1,updated_at:1,next_id:13,dismissed_urls:["https://e.invalid/1"],later:{a:1},items:[$i]}' > "$TMP/tk/asks.json"
+wait_for "query | tail -n1; side | grep -c '^$n2¹ w2 '" $'共1件\n1' "顶层和条目里多了不认识的字段:照常"
+chk "$(title)" "$(plain)" "没有当成坏文件"
+put
 
 # ---- 弹窗提问、等批准 ----
 ses w2 waiting "input needed" 30; wait_for "side | grep -c '^$n2¹ w2 '" 1 "正在弹窗问:算一条"
@@ -151,6 +172,35 @@ show "浮窗" screen
 put "$(ask a1 wait session w2 旧数据删不删)"; wait_for "has 十二号的事" 0 "开着时跟着单子更新"
 put "$(ask a1 wait session w2 旧数据删不删)" "$(ask a2 wait session w12 十二号的事 "{\"asked_at\":$((NOW - 100))}")"
 wait_for "has 十二号的事" 1 "新增的也出现"
+
+# ---- 会话小结 ----
+cat > "$TMP/bin/tk-recap" <<'F'
+#!/bin/sh
+[ "$1" = recap ] || exit 2
+echo "$2" >> "$FAKE/recap.log"
+case $2 in
+  r1) printf '{"text":"在改\\u001b[31m迁移脚本#{pane_id},跑到第三步","at":%s}\n' $(($(date +%s) - 300)) ;;
+  r2) printf '{"text":"提问之前写的小结","at":1000}\n' ;;
+  r3) exec sleep 30 ;;
+  r4) echo 不是JSON ;;
+esac
+F
+chmod +x "$TMP/bin/tk-recap"; conf "$TMP/bin/tk-recap"
+key q; down
+put "$(ask r1 wait session w2 一)" "$(ask r2 wait session w2 二)" "$(ask r3 wait session w2 三)" "$(ask r4 wait session w2 四)" "$(ask r5 wait session w2 五)"
+popup
+wait_for "has '那边在做什么(5 分钟前的小结):在改\[31m迁移脚本{pane_id}'" 1 "选中条目下面显示小结,文字同样净化"
+chk "$(has '提问前')" 0 "提问之后的小结不标"
+show "浮窗里的会话小结" screen
+key Down; wait_for "has '小结,提问前):提问之前写的小结'" 1 "早于提问的标「提问前」"
+key Down; key Down; wait_for "screen | grep -c '▶ 4 r4'" 1 "取不到(卡住的那条)不挡切换"
+chk "$(has 那边在做什么)" 0 "输出认不出:不显示这一行"
+key Down; wait_for "screen | grep -c '▶ 5 r5'" 1 "继续能选"; chk "$(has 那边在做什么)" 0 "没有小结:不显示"
+key Up; key Up; key Up; key Up; wait_for "has '5 分钟前的小结'" 1 "选回来还在"
+sleep 2.5; chk "$(sort "$TMP/recap.log" | tr '\n' ' ')" "r1 r2 r3 r4 r5 " "同一条只取一次(单子每 2 秒重读也不再取)"
+key q; down; conf
+put "$(ask a1 wait session w2 旧数据删不删)" "$(ask a2 wait session w12 十二号的事 "{\"asked_at\":$((NOW - 100))}")"
+popup
 
 # ---- 跳转 ----
 at() { $T display -p -c "$client" '#{window_name}'; }
@@ -249,6 +299,11 @@ table = {f"@{i}": q.Window(str(i), "很长的窗口名字啊啊啊", "s", i) for
 talks = [q.Talk("claude", str(i), f"@{i}", f"%{i}", "working", 1000, False, 0, "\u00b9", "", "", shells=2) for i in range(1, 16)]
 plain = lambda s: re.sub(r"\033\[[0-9;]*m", "", s)
 assert q.Attention.lines(table, talks, 2000) == q.Attention.lines(table, talks, 2000, {}, None)
+for style in ("cell", "name"):
+    for marked in ([], list(range(1, 16)), [7]):
+        todo, small = q.Attention.lines(table, talks, 2000, {f"@{i}": ("\u00b2", False, 1000) for i in marked}, None, style)
+        assert all(q.width(line) == q.W for _, line in todo), (style, marked)
+        assert all(q.width(line) <= q.W for _, line in small), (style, marked)
 for marked in ([], list(range(1, 16)), list(range(1, 16, 2)), [7]):
     todo, small = q.Attention.lines(table, talks, 2000, {f"@{i}": ("\u00b2", False, 1000) for i in marked}, None)
     assert all(q.width(line) == q.W for _, line in todo), marked

@@ -84,25 +84,28 @@ def collect(items, talks, table, panes):
             out.append({"id": "", "kind": x.state, "class": "wait", "source": "session",
                         "label": text(table[x.window].name, 60), "suggest": "", "if_silent": "一直等",
                         "question": "在弹窗里问你" if x.state == "asking" else "等你批准操作或计划",
-                        "asked_at": int(x.since), "due_at": None, "session_id": x.id, "url": None, "cwd": None})
+                        "asked_at": int(x.since), "due_at": None, "session_id": x.id, "url": None, "cwd": None,
+                        "window_id": x.window, "pane_id": x.pane})   # 弹窗就在它自己的分屏:同一会话号开了两份也不串
     for x in out:
-        x["window_id"], x["pane_id"] = live.get(x["session_id"], (None, None))
+        if x["kind"] == "ask":
+            x["window_id"], x["pane_id"] = live.get(x["session_id"], (None, None))
         x["window"] = table[x["window_id"]].label if x["window_id"] else None
     return sorted(out, key=lambda x: (CLASSES.index(x["class"]), x["asked_at"], x["id"]))
 
 
 def in_window(entry):
-    """角标记在窗口编号后面;否则记在「会话」标题旁(窗口已关、来自 Issue 或回看)。"""
-    return bool(entry["window_id"]) and entry["source"] == "session"
+    """角标记在窗口编号后面;否则记在「会话」标题旁。只看会话还开不开着,不看来源:会话已关、或没有会话号的记在标题旁。"""
+    return bool(entry["window_id"])
 
 
 def badge(entries):
-    """(一格的字, 是不是只有没说清的)。没有就是 None。"""
+    """(一格的字, 是不是只有没说清的)。没有就是 None。数字只数明确要定的,没说清的不算。"""
     if not entries:
         return None
-    if all(x["class"] == "unclear" for x in entries):
+    firm = sum(x["class"] != "unclear" for x in entries)
+    if not firm:
         return "?", True
-    return (SUPER[len(entries)] if len(entries) < 10 else MANY), False
+    return (SUPER[firm] if firm < 10 else MANY), False
 
 
 def badges(entries):

@@ -65,6 +65,7 @@ DEFAULTS = {
     "SIDEBAR_CLAUDE": "Claude", "SIDEBAR_CODEX": "Codex", "SIDEBAR_CODEX2": "Codex 2", "SIDEBAR_AGY": "AGY",
     "SIDEBAR_PING": "", "SIDEBAR_PING2": "", "SIDEBAR_DISK2": "",
     "SIDEBAR_TK_ASK": "", "SIDEBAR_CLAUDE_BIN": "",   # 浮窗用的两个命令在哪;空 = 按 PATH 找
+    "SIDEBAR_ASK_STYLE": "cell",   # 待定角标画在哪:cell = 编号后面那一格;name = 编号整个变红,数字放到名字后面
 }
 
 
@@ -697,12 +698,13 @@ class Attention:
         return table, talks
 
     @staticmethod
-    def lines(table, talks, now, asks=None, note=None):
+    def lines(table, talks, now, asks=None, note=None, style="cell"):
         """侧栏上的对话,给两种画法:(每个对话一行, 精简成编号的几行),都按窗口编号排。只画 Claude;一个窗口里有几个对话就写最要紧的那个。
         每行是 (哪几格要闪, 内容)。编号和名字一起上色,在干活的只闪编号:红 卡住(在问你、等批准),黄 没看过,灰 看过,蓝 在干活、后台还在跑。
         要闪的写成 列:亮时:暗时,几处用逗号隔开,没有就是 -;列从边框算起,第一格是 2。
         asks = 各窗口的待定角标 {窗口: (字, 只有没说清的, 从何时)},占编号后面那一格空位;有角标的窗口一定列出来。
-        note = 待定单读不出时的一句话,红色写在最后。"""
+        note = 待定单读不出时的一句话,红色写在最后。
+        style = name 时不占那一格:有明确要定的,编号整个红,数字跟在名字后面(只有没说清的,编号不变色,名字后面灰 ?);只剩编号时只有红色。"""
         best, marks, backs = {}, {}, {}
         for x in talks:
             if x.agent != "claude" or x.state == "unknown" or x.state == "your_turn" and not x.asked:
@@ -725,14 +727,17 @@ class Attention:
             color, loud = (RED, YELLOW, BLUE, BLUE, DIM)[level], bold if level < 2 else str   # 要人管的加粗
             age, mark = ago(int(now - at)).rstrip("前"), marks.get(wid, "")
             ask = c(MUTED if asks[wid][1] else ASK, asks[wid][0]) if wid in asks else ""
+            tail, number = "", color   # name 写法:数字挪到名字后面,编号自己变红
+            if style == "name" and ask:
+                tail, ask, number = ask, "", color if asks[wid][1] else ASK
             back = "" if not backs.get(wid) else chr(0x2080 + backs[wid]) if backs[wid] < 10 else "\u2089\u208a"   # 右下角:几条后台命令
-            room = W - col - 2 - width(age) - width(mark)
+            room = W - col - 2 - width(age) - width(mark) - width(tail)
             if room - width(back) < 1:   # 实在没地方:先舍右下角的
                 back = ""
             name = cut(name, room - width(back))
             on, off = badge(label)
-            small_on, small_off = c(color, on), c(color if on != off else FAINT, off)
-            line = ends(loud(small_on) + ask + " " * (col - width(on) + 1 - width(ask)) + loud(c(color, name)) + (c(AGY, mark) if mark else "") + (c(TEAL, back) if back else ""), c(DIM, age))
+            small_on, small_off = c(number, on), c(number if on != off else FAINT, off)
+            line = ends(loud(small_on) + ask + " " * (col - width(on) + 1 - width(ask)) + loud(c(color, name)) + tail + (c(AGY, mark) if mark else "") + (c(TEAL, back) if back else ""), c(DIM, age))
             out.append((f"2:{small_on}:{small_off}" if level == 2 else "-", line))
             cells.append((width(on), small_on, small_off if level == 2 else None, ask))
         small, used = [], W
@@ -1081,7 +1086,7 @@ def once(folder):
     if folder:
         print(json.dumps(report(conf, machine, people, attention, table, talks, now, entries, error), ensure_ascii=False))
         return
-    todo = [line for _, line in Attention.lines(table, talks, now, badges, error)[0]]
+    todo = [line for _, line in Attention.lines(table, talks, now, badges, error, conf["SIDEBAR_ASK_STYLE"])[0]]
     sep = [c(LINE, "─" * W)]
     quota = sum(quota_blocks(conf, people, now), [])
     head = [c(LINE, "──── ") + c(MUTED, "会话 ") + title + c(LINE, " ──")] if title else sep
@@ -1147,7 +1152,7 @@ def main():
                 titled = title
                 write_file(f"{folder}/asks-title", title + "\n")
             write_file(f"{folder}/frame", frame_text(now, heads, machine.lines(conf), quota_blocks(conf, people, now),
-                                                     *attention.lines(table, talks, now, badges, error), title))
+                                                     *attention.lines(table, talks, now, badges, error, conf["SIDEBAR_ASK_STYLE"]), title))
             write_file(f"{folder}/status.json", json.dumps(report(conf, machine, people, attention, table, talks, now, entries, error), ensure_ascii=False) + "\n")
             alone = attention.ok and not attention.clients
             if alone != os.path.exists(f"{folder}/idle"):   # 侧栏看到这个文件也放慢

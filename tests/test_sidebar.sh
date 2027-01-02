@@ -110,7 +110,7 @@ $T select-window -t A:w2; sleep 2.5; $T select-window -t A:w1; wait_for todo "$n
 wait_for "box -e | grep -a w2 | grep -ac '38;2;108;112;134m$n2.*134mw2'" 1 "看过:都变灰"
 f=$(ls "$TMP"/sessions/*.json | head -n1); sed -i 's/,"promptedAt":1//' "$f"; wait_for todo "" "刚打开没提过问的不列"
 $T new-session -d -s Z -n far -x 159 -y 41 -c "$TMP" "bash --norc"; sed "s/A:w2/x/;s/@[0-9]*[.]%[0-9]*/$($T display -p -t Z:far '#{window_id}.#{pane_id}')/" "$TMP"/sessions/*.json > "$TMP/z"
-sed 's/idle/waiting/' "$TMP/z" > "$TMP/sessions/$($T display -p -t Z:far '#{pane_pid}').json"; wait_for "todo | grep -c '$ma far'" 1 "别的会话编成圆圈 a"
+sed 's/idle/waiting/' "$TMP/z" > "$TMP/sessions/$($T display -p -t Z:far '#{pane_pid}').json"; wait_for "todo | grep -c '$ma¹far'" 1 "别的会话编成圆圈 a"
 $U send-keys -t o C-b M-a; wait_for "$T display -p -c $($T list-clients -F '#{client_tty}') '#{client_session}'" Z "Ctrl-a Alt-a 跳过去"
 $T switch-client -c "$($T list-clients -F '#{client_tty}')" -t A; $T kill-session -t Z; rm -f "$TMP"/sessions/*
 # Claude 改了格式:只丢对话这块,接口说得清是没读懂
