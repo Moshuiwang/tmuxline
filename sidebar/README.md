@@ -47,7 +47,7 @@ kill <进程号>                                  #    停旧后台,几秒内自
 for w in $(tmux list-panes -a -F '#{?@quota_sidebar_pane,#{window_id},}'); do quota-sidebar toggle $w; quota-sidebar toggle $w; done
 ```
 
-回读：`tmux list-keys -T prefix y`、`tmux list-keys -T root MouseDown1Pane` 里有 `popup`；`quota-sidebar asks` 最后一行是件数。
+回读：`tmux list-keys -T prefix | grep ' y '`、`tmux list-keys -T root | grep ' MouseDown1Pane'` 两行里都有 `popup`；`quota-sidebar asks` 最后一行是件数。
 
 退回：
 
