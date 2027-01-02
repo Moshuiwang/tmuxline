@@ -24,3 +24,8 @@ SIDEBAR_PING=
 SIDEBAR_PING2=
 # 第二块硬盘的挂载目录(如 /srv/data):侧栏在温度那一格改显示它有多忙;留空显示温度
 SIDEBAR_DISK2=
+# 待定角标画在哪:cell = 窗口编号后面那一格;name = 编号整个变红,数字放到名字后面(不占那一格)
+SIDEBAR_ASK_STYLE=cell
+# 待定浮窗用的两个命令,写完整路径;留空按 PATH 和 ~/.local/bin 找
+SIDEBAR_TK_ASK=
+SIDEBAR_CLAUDE_BIN=

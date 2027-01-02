@@ -28,6 +28,10 @@
 # 2026-09-26:app-server 可能由 `codex app-server daemon` 守护进程拉起(父链上两层 codex),曾把所有正常上报误判为嵌套、
 # 菱形全灭;现在一碰到 app-server 就判「非嵌套」。
 #
+# 2027-01-02 起(Issue #1):同一分屏的几个钩子会重叠执行,「读 @codex_busy → 改集合 → 写回 → 定状态」整段按
+# 「tmux 服务端 + 分屏」加锁,否则后结束的那个会拿旧快照把已经结束的线程写回去,分屏一直显示在忙。
+# 别的分屏不受影响。最多等 2 秒(钩子总超时 3 秒);等不到就不带锁照样做:丢掉一次 Stop 比撞车更糟。
+#
 # 取证开关:存在 ~/.codex/tmux-codex-hook.debug 时,把每次事件的字段(去掉 prompt / 回复正文)追加进去。
 
 state="${1:-}"
@@ -91,6 +95,13 @@ apply_state() {
        set-option -p -t "$pane" @codex_since "$now" \; \
        set-option -p -t "$pane" @codex_age 0m >/dev/null 2>&1 || true
 }
+
+# 从这里到退出都在锁内;进程一退出锁自动放开
+server="$(tmux display-message -p -t "$pane" '#{pid}' 2>/dev/null || true)"
+lock="${XDG_RUNTIME_DIR:-/tmp}/tmux-codex-hook-${server//[^0-9]/}-${pane#%}.lock"
+if ! { exec 9>>"$lock" && flock -w 2 9; } 2>/dev/null; then
+  [ -f "$HOME/.codex/tmux-codex-hook.debug" ] && printf '%(%F %T)T %s 等不到锁,不带锁继续\n' -1 "$state" >> "$HOME/.codex/tmux-codex-hook.debug"
+fi
 
 # 「在忙」集合:空格分隔的 session_id 列表,存在分屏变量 @codex_busy 里
 busy_set="$(tmux display-message -p -t "$pane" '#{@codex_busy}' 2>/dev/null || true)"

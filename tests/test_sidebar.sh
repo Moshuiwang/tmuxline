@@ -95,9 +95,10 @@ ses() { # $1=窗口 $2=状态 $3=等什么 $4=几秒前
 }
 todo() { side | sed '1,/^──── 会话/d' | sed 's/  *$//; /^─*$/d' | tr -s ' ' | tr '\n' '|'; }
 wait_for todo "" "没有对话,整块不显示"
-ses w2 waiting "input needed" 130; wait_for todo "$n2 w2 2m|" "在问你"
+# 弹窗提问、等批准本身就算一条待定:编号后面那一格是红色的 ¹
+ses w2 waiting "input needed" 130; wait_for todo "$n2¹w2 2m|" "在问你"
 chk "$(box | grep -c '^├──── 会话 ────┤$')" 1 "有对话时写会话标题"
-ses w2 waiting "permission prompt" 130; wait_for todo "$n2 w2 2m|" "等你批准"
+ses w2 waiting "permission prompt" 130; wait_for todo "$n2¹w2 2m|" "等你批准"
 ses w2 shell "" 130; wait_for todo "$n2 w2 2m|" "后台还在跑"
 wait_for "box -e | grep -a w2 | grep -ac '38;2;137;180;250m$n2'" 1 "后台还在跑:蓝色"; sleep 2.3; chk "$(side | grep -c "^$n2 w2")" 1 "后台还在跑:不闪"
 $T set -p -t A:w2.1 @claude_sub_mark ✦³; ses w2 busy "" 0; wait_for todo "$n2 w2³ 0m|" "在干活,带子代理个数"; wait_for todo "$o2 w2³ 0m|" "在干活:编号在闪"; wait_for todo "$n2 w2³ 0m|" "在干活:闪回来"
@@ -109,7 +110,7 @@ $T select-window -t A:w2; sleep 2.5; $T select-window -t A:w1; wait_for todo "$n
 wait_for "box -e | grep -a w2 | grep -ac '38;2;108;112;134m$n2.*134mw2'" 1 "看过:都变灰"
 f=$(ls "$TMP"/sessions/*.json | head -n1); sed -i 's/,"promptedAt":1//' "$f"; wait_for todo "" "刚打开没提过问的不列"
 $T new-session -d -s Z -n far -x 159 -y 41 -c "$TMP" "bash --norc"; sed "s/A:w2/x/;s/@[0-9]*[.]%[0-9]*/$($T display -p -t Z:far '#{window_id}.#{pane_id}')/" "$TMP"/sessions/*.json > "$TMP/z"
-sed 's/idle/waiting/' "$TMP/z" > "$TMP/sessions/$($T display -p -t Z:far '#{pane_pid}').json"; wait_for "todo | grep -c '$ma far'" 1 "别的会话编成圆圈 a"
+sed 's/idle/waiting/' "$TMP/z" > "$TMP/sessions/$($T display -p -t Z:far '#{pane_pid}').json"; wait_for "todo | grep -c '$ma¹far'" 1 "别的会话编成圆圈 a"
 $U send-keys -t o C-b M-a; wait_for "$T display -p -c $($T list-clients -F '#{client_tty}') '#{client_session}'" Z "Ctrl-a Alt-a 跳过去"
 $T switch-client -c "$($T list-clients -F '#{client_tty}')" -t A; $T kill-session -t Z; rm -f "$TMP"/sessions/*
 # Claude 改了格式:只丢对话这块,接口说得清是没读懂
@@ -132,17 +133,17 @@ for change in '.waitingFor={"type":"permission"}|.status="waiting"' '.statusUpda
   ses w2 waiting "input needed" 60; f=$(ls "$TMP"/sessions/*.json | head -n1); jq -c "$change" "$f" > "$TMP/z" && mv "$TMP/z" "$f"
   chk "$(json "$TMP/run" | jq -r '[(.accounts|length),(.windows|length),.claude_sessions.files,.claude_sessions.parsed]|map(tostring)|join(" ")')" "4 0 1 0" "格式变了($change):额度照常,读懂 0 份"
 done; rm -f "$TMP"/sessions/*
-echo '{bad' > "$TMP/sessions/1.json"; ses w2 waiting "input needed" 0; wait_for todo "$n2 w2 0m|" "坏文件不影响"
+echo '{bad' > "$TMP/sessions/1.json"; ses w2 waiting "input needed" 0; wait_for todo "$n2¹w2 0m|" "坏文件不影响"
 # 给 AI 读的接口
 wait_for "api '.windows[0] | [.label,.state,.needs_you,.blocked,.window_name] | map(tostring) | join(\" \")'" "2 asking true true w2" "接口:哪个窗口在问你"
 chk "$(api '[.accounts[].id] | join(" ")')" "claude codex codex2 agy" "接口:四个账号"
 chk "$(api '.accounts[0].limits[1] | [.id,.used_percent,.remaining_percent,.window_seconds] | map(tostring) | join(" ")')" "7d 85 15 604800" "接口:额度数字"
 chk "$(stat -c %a "$TMP/run/status.json" "$TMP/run/frame" | tr '\n' ' ')" "600 600 " "接口文件只有自己能读"
-blank() { side | sed 1d | sed "/^$n2 w2/,\$d" | grep -c '^ *$'; }
+blank() { side | sed 1d | sed "/^$n2.w2/,\$d" | grep -c '^ *$'; }
 chk "$(blank)" 0 "放得下:账号之间也不空行"
 # 逐档变矮(这里没配 ping,服务器 3 行;四个账号都是 1+2+2 行):看每档的 标尺数、带重置时间的行数、网络行数、写名字的会话、编号
 ses w1 busy "" 0; ses w2 waiting "input needed" 0
-shape() { local s; s=$(side); echo "$(grep -c '^[•·∣f]\{14\}$' <<< "$s") $(grep -cE '%.*[0-9][hm]$| -$' <<< "$s") $(grep -c ' CF ' <<< "$s") $(grep -c "^[$n1$o1$n2] w[12]" <<< "$s") $(grep -c "^[$n1$o1] $n2 *\$" <<< "$s") $(box | grep -vc '^[╭│├].*[╮│┤]$')"; }
+shape() { local s; s=$(side); echo "$(grep -c '^[•·∣f]\{14\}$' <<< "$s") $(grep -cE '%.*[0-9][hm]$| -$' <<< "$s") $(grep -c ' CF ' <<< "$s") $(grep -c "^[$n1$o1$n2][ ¹]w[12]" <<< "$s") $(grep -c "^[$n1$o1] $n2¹ *\$" <<< "$s") $(box | grep -vc '^[╭│├].*[╮│┤]$')"; }
 at() { $U resize-window -t o -x 159 -y "$1"; wait_for shape "$2 0" "窗口高 $1:$3"; }   # 侧栏比窗口矮 1 行,再减上边框
 at 41 "8 8 1 2 0" "全部显示"
 at 28 "8 8 1 0 1" "会话只剩编号"
