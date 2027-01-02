@@ -45,6 +45,7 @@ def find_command(env, conf_value, name):
 
 
 RECAP_TIMEOUT = 2
+DROP_REASON = "在浮窗里划掉"   # tk-ask 在会话环境里划掉必须带原因;tmux 服务端可能带着那个环境变量,一律带上
 REPEAT = 0.12   # 两下 d 挨得比这还近,当作按住不放的连发(键盘连发一般每 30–90 毫秒一下)
 VANISH = 1.5    # 选中的那条刚从单子上消失,这么久内的回车、数字不作数
 
@@ -252,7 +253,7 @@ class Popup:
             self.message = why + ",没有划掉;在 ~/.local/bin 建链接,或在 tmuxline.conf 写 SIDEBAR_TK_ASK=路径"
             return
         try:
-            done = subprocess.run([command, "drop", ask_id], capture_output=True, text=True, errors="replace",
+            done = subprocess.run([command, "drop", ask_id, "--reason", DROP_REASON], capture_output=True, text=True, errors="replace",
                                   timeout=15, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
             self.message = f"tk-ask 没跑成,{ask_id} 可能没划掉"

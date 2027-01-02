@@ -253,7 +253,7 @@ popup
 key d; wait_for "has '再按一次 d 划掉 a1'" 1 "d 一次:只提示"
 key Down; key Up; key d; wait_for "has '再按一次 d 划掉 a1'" 1 "中间按了别的键:重新数"
 chk "$([ -e "$TMP/tk-ask.log" ] && echo 调过 || echo 没调)" 没调 "还没调 tk-ask"
-sleep 0.3; key d; wait_for "cat $TMP/tk-ask.log" "drop a1" "d 两次:tk-ask drop a1"
+sleep 0.3; key d; wait_for "cat $TMP/tk-ask.log" "drop a1 --reason 在浮窗里划掉" "d 两次:tk-ask drop a1,带原因(在会话环境里不带会被拒)"
 wait_for "has 第一件" 0 "划掉的从列表里没了"; chk "$(has '已划掉 a1')" 1 "写明划掉了"
 key Down; key d; wait_for "has '这条不能划'" 1 "等批准的会话不能划"
 key Up; conf /nonexistent/tk-ask; key q; down; popup
@@ -273,6 +273,7 @@ left_items() { jq -c '[.items[].id]' "$TMP/tk/asks.json"; }
 key d; sleep 0.5; for _ in $(seq 30); do key d; sleep 0.03; done; sleep 1   # 按住约 1.5 秒:先停半秒,再每 30 毫秒一下
 chk "$(left_items) $(wc -l < "$TMP/tk-ask.log")" '["h1","h2","h3","h4","h5","h6"] 0' "按住 d 不放:一条也没划掉"
 sleep 0.5; dd; wait_for left_items '["h2","h3","h4","h5","h6"]' "松开后按两次:划掉一条"
+wait_for "has '已划掉 h1'" 1 "画面也跟上了"   # 划掉返回、重画之前敲的键会被丢掉,等画面出来再按
 key q; down
 printf '#!/bin/sh\n[ "$1" = drop ] || exit 0\nsleep 1.5\nexec %s "$@"\n' "$TMP/bin/tk-ask" > "$TMP/bin/tk-slow"; chmod +x "$TMP/bin/tk-slow"; conf "$TMP/bin/tk-slow"
 : > "$TMP/tk-ask.log"; six; popup
@@ -280,6 +281,7 @@ dd; sleep 0.3; dd; sleep 0.3; dd   # 第一次划掉还在跑,人等不及又按
 sleep 4; chk "$(left_items) $(wc -l < "$TMP/tk-ask.log")" '["h2","h3","h4","h5","h6"] 1' "tk-ask 慢时重按 d d:只划掉一条"
 chk "$(has '已划掉 h1') $(has '再按一次 d')" "1 0" "下一条也没有被预先按过一次"
 dd; wait_for left_items '["h3","h4","h5","h6"]' "重画之后照常可以接着划"
+wait_for "has '已划掉 h2'" 1 "画面跟上了"
 key q; down; conf
 
 # ---- 单子在浮窗开着时变了 ----
